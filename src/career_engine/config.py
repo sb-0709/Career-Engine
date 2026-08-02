@@ -1,0 +1,74 @@
+"""User-editable search profile and the company target list."""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+import yaml
+from pydantic import BaseModel, Field
+
+from .models import Source, Track
+
+DEFAULT_CONFIG = Path("config.yaml")
+DEFAULT_COMPANIES = Path("companies.yaml")
+
+
+class Profile(BaseModel):
+    """Who you are and what you are looking for."""
+
+    name: str = ""
+    email: str = ""
+    graduation: date = date(2026, 12, 31)
+    # A req demanding more than this many years of experience is a hard fail.
+    max_years_experience: int = 2
+    locations: list[str] = Field(default_factory=lambda: ["United States", "Remote", "New York"])
+    # Postings older than this are deprioritised: new-grad reqs fill fast.
+    stale_after_days: int = 21
+    needs_sponsorship: bool = True
+    tracks: list[Track] = Field(
+        default_factory=lambda: [
+            Track.SWE,
+            Track.AI,
+            Track.ML,
+            Track.DATA,
+            Track.QUANT,
+            Track.INTERN,
+        ]
+    )
+
+
+class CompanyTarget(BaseModel):
+    name: str
+    source: Source
+    # Board identifier: the Greenhouse/Lever/Ashby org slug, or a Workday tenant.
+    slug: str
+    priority: int = 2  # 1 = check first, 3 = long tail
+    notes: str = ""
+
+
+class Settings(BaseModel):
+    profile: Profile = Field(default_factory=Profile)
+    companies: list[CompanyTarget] = Field(default_factory=list)
+    db_path: Path = Path("career.db")
+
+    @classmethod
+    def load(
+        cls,
+        config_path: Path = DEFAULT_CONFIG,
+        companies_path: Path = DEFAULT_COMPANIES,
+    ) -> Settings:
+        data: dict = {}
+        if config_path.exists():
+            data = yaml.safe_load(config_path.read_text()) or {}
+        profile = Profile(**(data.get("profile") or {}))
+        companies: list[CompanyTarget] = []
+        if companies_path.exists():
+            raw = yaml.safe_load(companies_path.read_text()) or {}
+            for entry in raw.get("companies", []):
+                companies.append(CompanyTarget(**entry))
+        return cls(
+            profile=profile,
+            companies=companies,
+            db_path=Path(data.get("db_path", "career.db")),
+        )

@@ -1,0 +1,32 @@
+# Your search profile. Everything the eligibility gate uses lives here.
+
+profile:
+  name: Sanskriti Bansal
+  email: sb5215@columbia.edu
+  graduation: 2026-12-31
+
+  # A requisition demanding more than this many years of experience is a hard
+  # fail. Two is deliberate: "0-2 years" reqs are the new-grad band.
+  max_years_experience: 2
+
+  locations:
+    - United States
+    - Remote
+    - New York
+
+  # Postings older than this are deprioritised - new-grad reqs fill fast and
+  # applying to a month-old posting is usually wasted effort.
+  stale_after_days: 21
+
+  # F-1/OPT: reqs that explicitly refuse sponsorship are filtered out.
+  needs_sponsorship: true
+
+  tracks:
+    - swe      # SDE / SWE / backend / platform
+    - ai       # AI engineer / GenAI / LLM
+    - ml       # ML engineer / applied scientist / CV / NLP
+    - data     # data science / data engineering
+    - quant    # quant developer / researcher
+    - intern   # Fall 2026 co-op and internships
+
+db_path: career.db

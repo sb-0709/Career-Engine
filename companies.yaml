@@ -1,0 +1,70 @@
+# Target companies, keyed by which ATS hosts their board.
+#
+#   source: greenhouse -> slug is the boards-api.greenhouse.io org slug
+#   source: lever      -> slug is the api.lever.co org slug
+#   source: ashby      -> slug is the jobs.ashbyhq.com org slug
+#
+# To find a slug, open the company's careers page and look at the job links:
+#   boards.greenhouse.io/<slug>/jobs/...
+#   jobs.lever.co/<slug>/...
+#   jobs.ashbyhq.com/<slug>/...
+#
+# Every slug below was verified against the live board API.
+#
+# priority: 1 = check first (dream companies), 2 = normal, 3 = long tail.
+# Adding a company is one entry. Removing one is deleting it.
+
+companies:
+  # ---------------------------------------------------------------- AI labs
+  - {name: Anthropic,            source: greenhouse, slug: anthropic,            priority: 1}
+  - {name: Scale AI,             source: greenhouse, slug: scaleai,              priority: 2}
+  - {name: Cohere,               source: ashby,      slug: cohere,               priority: 2}
+  - {name: Runway,               source: ashby,      slug: runway,               priority: 2}
+  - {name: Perplexity AI,        source: ashby,      slug: perplexity,           priority: 2}
+
+  # ------------------------------------------------------------ Big / scaled
+  - {name: Databricks,           source: greenhouse, slug: databricks,           priority: 1}
+  - {name: Stripe,               source: greenhouse, slug: stripe,               priority: 1}
+  - {name: Figma,                source: greenhouse, slug: figma,                priority: 1}
+  - {name: Airbnb,               source: greenhouse, slug: airbnb,               priority: 1}
+  - {name: Coinbase,             source: greenhouse, slug: coinbase,             priority: 2}
+  - {name: Discord,              source: greenhouse, slug: discord,              priority: 2}
+  - {name: Reddit,               source: greenhouse, slug: reddit,               priority: 2}
+  - {name: Pinterest,            source: greenhouse, slug: pinterest,            priority: 2}
+  - {name: Instacart,            source: greenhouse, slug: instacart,            priority: 2}
+  - {name: DoorDash,             source: greenhouse, slug: doordashusa,          priority: 2}
+  - {name: Robinhood,            source: greenhouse, slug: robinhood,            priority: 2}
+  - {name: Palantir,             source: lever,      slug: palantir,             priority: 1}
+  - {name: Spotify,              source: lever,      slug: spotify,              priority: 2}
+
+  # ------------------------------------------------------------------ Infra
+  - {name: Snowflake,            source: ashby,      slug: snowflake,            priority: 2}
+  - {name: MongoDB,              source: greenhouse, slug: mongodb,              priority: 2}
+  - {name: Confluent,            source: ashby,      slug: confluent,            priority: 2}
+  - {name: Datadog,              source: greenhouse, slug: datadog,              priority: 2}
+  - {name: Cloudflare,           source: greenhouse, slug: cloudflare,           priority: 2}
+
+  # ------------------------------------------------------- Quant / trading
+  # Most of these run their own portals; the ones here that use a standard ATS
+  # are listed, the rest need bespoke adapters (tracked in the README).
+  - {name: Jane Street,          source: greenhouse, slug: janestreet,           priority: 1}
+  - {name: Jump Trading,         source: greenhouse, slug: jumptrading,          priority: 2}
+  - {name: DRW,                  source: greenhouse, slug: drweng,               priority: 2}
+  - {name: Optiver,              source: greenhouse, slug: optiverus,            priority: 2}
+  - {name: IMC Trading,          source: greenhouse, slug: imc,                  priority: 2}
+  - {name: Akuna Capital,        source: greenhouse, slug: akunacapital,         priority: 2}
+  - {name: Belvedere Trading,    source: lever,      slug: belvederetrading,     priority: 3}
+  - {name: Old Mission Capital,  source: greenhouse, slug: oldmissioncapital,    priority: 3}
+  # Two Sigma, Citadel, Citadel Securities, HRT and SIG run bespoke portals with
+  # no public board API - they need dedicated scrapers (tracked in the README).
+
+  # ------------------------------------------------------------ Fintech / data
+  - {name: Plaid,                source: ashby,      slug: plaid,                priority: 2}
+  - {name: Nubank,               source: ashby,      slug: nubank,               priority: 3}
+
+  - {name: Affirm,               source: greenhouse, slug: affirm,               priority: 2}
+  - {name: Chime,                source: greenhouse, slug: chime,                priority: 3}
+
+  # ----------------------------------------------------- Health / research
+  - {name: Benchling,            source: ashby,      slug: benchling,            priority: 3}
+  - {name: Recursion,            source: greenhouse, slug: recursionpharmaceuticals, priority: 3}

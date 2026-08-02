@@ -1,0 +1,17 @@
+*.db
+*.db-journal
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+# Never commit credentials or generated application material.
+secrets/
+*.json.key
+service-account*.json
+.env
+artifacts/

@@ -1,0 +1,295 @@
+"""Deterministic eligibility gate.
+
+This runs before anything expensive. Its job is to throw away the large
+majority of postings using rules that are cheap, explainable, and auditable -
+so that later stages only ever see roles you could actually accept.
+
+Every rejection records its reason and the text that triggered it. Over-filtering
+is the failure mode you cannot see, so `ce why <job_id>` must always be able to
+show the exact sentence that killed a posting.
+"""
+
+from __future__ import annotations
+
+import re
+
+from .config import Profile
+from .models import Eligibility, JobPosting, RejectionReason, Track, Verdict
+
+# --------------------------------------------------------------------------
+# Title-level signals
+# --------------------------------------------------------------------------
+
+SENIORITY = re.compile(
+    r"\b(senior|sr\.?|staff|principal|lead|manager|director|head\s+of|vp|vice\s+president|"
+    r"architect|distinguished|fellow|president|chief)\b",
+    re.I,
+)
+
+# "Lead" is a false positive inside these phrases.
+SENIORITY_EXCEPTIONS = re.compile(
+    r"\b(lead\s+generation|leading\s+edge|team\s+lead\s+support)\b", re.I
+)
+
+INTERN_TITLE = re.compile(
+    r"\b(intern|internship|co-?op|apprentice|placement|summer\s+analyst)\b", re.I
+)
+
+NEW_GRAD_TITLE = re.compile(
+    r"\b(new\s*grad(uate)?|university\s+grad(uate)?|campus|early\s+career|entry[- ]level|"
+    r"graduate\s+(program|scheme|engineer)|associate\s+software|20\d\d\s+grad)\b",
+    re.I,
+)
+
+TRACK_PATTERNS: dict[Track, re.Pattern[str]] = {
+    Track.SWE: re.compile(
+        r"\b(software\s+(engineer|developer|development)|sde|swe|backend|back[- ]end|"
+        r"full[- ]?stack|frontend|front[- ]end|platform\s+engineer|infrastructure\s+engineer|"
+        r"systems?\s+engineer|distributed\s+systems)\b",
+        re.I,
+    ),
+    Track.AI: re.compile(
+        r"\b(ai\s+engineer|artificial\s+intelligence|genai|generative\s+ai|llm|"
+        r"applied\s+ai|ai/ml|agentic)\b",
+        re.I,
+    ),
+    Track.ML: re.compile(
+        r"\b(machine\s+learning|ml\s+engineer|mle|deep\s+learning|applied\s+scientist|"
+        r"research\s+engineer|computer\s+vision|nlp|natural\s+language|speech|"
+        r"recommendation|perception)\b",
+        re.I,
+    ),
+    Track.DATA: re.compile(
+        r"\b(data\s+(scientist|science|engineer|engineering|analyst)|analytics\s+engineer|"
+        r"quantitative\s+analyst)\b",
+        re.I,
+    ),
+    Track.QUANT: re.compile(
+        r"\b(quant(itative)?\s+(developer|researcher|research|engineer|trader|analyst|strategist)|"
+        r"quant\b|algorithmic\s+trading|systematic\s+trading|low[- ]latency)\b",
+        re.I,
+    ),
+}
+
+# --------------------------------------------------------------------------
+# Description-level signals
+# --------------------------------------------------------------------------
+
+# "5+ years", "5-7 years", "minimum of 5 years", "at least five years"
+YEARS_NUMERIC = re.compile(
+    r"(?:(?:minimum|at\s+least|min\.?|over|more\s+than)\s+)?(\d{1,2})\s*(?:\+|-|\s+to\s+|–)?\s*"
+    r"(?:\d{1,2})?\s*\+?\s*(?:years?|yrs?)\b[^.\n]{0,40}?"
+    r"(?:experience|exp\b|industry|professional|working|building|developing)",
+    re.I,
+)
+_WORD_YEARS = {
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+}
+YEARS_WORDS = re.compile(
+    r"\b(" + "|".join(_WORD_YEARS) + r")\s*\+?\s*(?:years?|yrs?)\b[^.\n]{0,40}?experience",
+    re.I,
+)
+# Phrases that mention years but are not a requirement on the candidate.
+YEARS_NEGATORS = re.compile(
+    r"\b(within\s+the\s+(first|next)|over\s+the\s+(past|last|next)\s+\d+\s+years|"
+    r"for\s+the\s+past|founded|in\s+business|history)\b",
+    re.I,
+)
+
+NO_SPONSORSHIP = re.compile(
+    r"("
+    r"not\s+(?:be\s+)?(?:able|in\s+a\s+position)\s+to\s+(?:provide|offer|sponsor)[^.\n]{0,60}"
+    r"(?:sponsor|visa|immigration)"
+    r"|(?:do(?:es)?\s+not|will\s+not|cannot|can'?t|unable\s+to)\s+(?:currently\s+)?"
+    r"(?:provide|offer|support|consider)?\s*[^.\n]{0,30}sponsor"
+    r"|no\s+(?:visa\s+)?sponsorship"
+    r"|without\s+(?:the\s+need\s+for\s+)?(?:current\s+or\s+future\s+)?sponsorship"
+    r"|sponsorship\s+is\s+not\s+(?:available|offered|provided)"
+    r"|must\s+be\s+(?:legally\s+)?authorized\s+to\s+work[^.\n]{0,80}without\s+sponsorship"
+    r"|not\s+eligible\s+for\s+(?:visa\s+)?sponsorship"
+    r")",
+    re.I,
+)
+
+CITIZENSHIP = re.compile(
+    r"\b(u\.?s\.?\s+citizen(ship)?\s+(is\s+)?(required|only)|must\s+be\s+a\s+u\.?s\.?\s+citizen|"
+    r"green\s+card\s+holder\s+only|permanent\s+resident\s+only)\b",
+    re.I,
+)
+
+CLEARANCE = re.compile(
+    r"\b(security\s+clearance|ts/sci|top\s+secret|secret\s+clearance|"
+    r"public\s+trust|polygraph)\b",
+    re.I,
+)
+
+PHD_REQUIRED = re.compile(
+    r"\b(ph\.?\s?d\.?|doctorate)\b[^.\n]{0,50}\b(required|must\s+have|is\s+required)\b"
+    r"|\brequire[sd]?\s+a?\s*ph\.?\s?d\.?\b"
+    r"|\b(currently\s+)?(pursuing|enrolled\s+in)\s+a\s+ph\.?\s?d\.?\b",
+    re.I,
+)
+
+# A PhD named in the title is a hard requirement, however the body is worded.
+PHD_TITLE = re.compile(r"\b(ph\.?\s?d\.?|doctoral|postdoc\w*)\b", re.I)
+
+# Terms for internship/co-op postings.
+FALL_TERM = re.compile(r"\bfall\s*20?26\b|\bautumn\s*20?26\b|\bfall\s+co-?op\b", re.I)
+OTHER_TERM = re.compile(r"\b(summer|spring|winter)\s*20?2[5-9]\b", re.I)
+
+GRAD_YEAR = re.compile(r"\b(graduat\w+|class\s+of|degree)\b[^.\n]{0,60}\b(20[2-3]\d)\b", re.I)
+
+# Countries and cities that place a role outside the US. Checked against the
+# location field only - a description mentioning "our London office" must not
+# disqualify a New York req.
+NON_US_LOCATION = re.compile(
+    r"\b(india|canada|united\s+kingdom|uk\b|england|ireland|germany|france|netherlands|"
+    r"amsterdam|london|dublin|berlin|munich|paris|zurich|switzerland|sweden|stockholm|"
+    r"norway|denmark|aarhus|copenhagen|poland|warsaw|krakow|spain|madrid|barcelona|"
+    r"portugal|lisbon|italy|milan|israel|tel\s+aviv|singapore|japan|tokyo|china|shanghai|"
+    r"beijing|hong\s+kong|korea|seoul|australia|sydney|melbourne|new\s+zealand|brazil|"
+    r"sao\s+paulo|mexico|argentina|chile|colombia|bogota|south\s+africa|nigeria|kenya|"
+    r"uae|dubai|abu\s+dhabi|saudi|qatar|taiwan|taipei|vietnam|philippines|manila|"
+    r"indonesia|jakarta|thailand|bangkok|malaysia|kuala\s+lumpur|bengaluru|bangalore|"
+    r"hyderabad|pune|mumbai|delhi|gurugram|noida|chennai|toronto|vancouver|montreal|"
+    r"ottawa|waterloo,\s*on)\b",
+    re.I,
+)
+
+REMOTE = re.compile(r"\bremote\b", re.I)
+US_HINT = re.compile(
+    r"\b(united\s+states|u\.?s\.?a?\b|usa|new\s+york|nyc|san\s+francisco|seattle|austin|boston|"
+    r"chicago|los\s+angeles|mountain\s+view|sunnyvale|bellevue|redmond|menlo\s+park|palo\s+alto|"
+    r"cambridge,?\s*ma|washington|denver|atlanta|dallas|houston|remote)\b",
+    re.I,
+)
+
+
+def _first(pattern: re.Pattern[str], text: str, window: int = 160) -> str:
+    """Return the sentence fragment around a match, for the audit trail."""
+    m = pattern.search(text)
+    if not m:
+        return ""
+    start = max(0, m.start() - window // 2)
+    return re.sub(r"\s+", " ", text[start : m.end() + window // 2]).strip()
+
+
+def detect_tracks(posting: JobPosting) -> list[Track]:
+    haystack = f"{posting.title} {posting.department}"
+    tracks = [t for t, pat in TRACK_PATTERNS.items() if pat.search(haystack)]
+    if INTERN_TITLE.search(posting.title):
+        tracks.append(Track.INTERN)
+    return tracks
+
+
+def required_years(text: str) -> tuple[int | None, str]:
+    """Highest years-of-experience requirement stated in the description."""
+    best: int | None = None
+    evidence = ""
+    for match in YEARS_NUMERIC.finditer(text):
+        context = text[max(0, match.start() - 80) : match.end() + 40]
+        if YEARS_NEGATORS.search(context):
+            continue
+        value = int(match.group(1))
+        if value > 15:  # "20 years in business" style noise
+            continue
+        if best is None or value > best:
+            best, evidence = value, re.sub(r"\s+", " ", match.group(0)).strip()
+    for match in YEARS_WORDS.finditer(text):
+        value = _WORD_YEARS[match.group(1).lower()]
+        if best is None or value > best:
+            best, evidence = value, re.sub(r"\s+", " ", match.group(0)).strip()
+    return best, evidence
+
+
+def evaluate(posting: JobPosting, profile: Profile) -> Eligibility:
+    """Apply every rule and return a verdict with its full audit trail."""
+    reasons: list[RejectionReason] = []
+    evidence: dict[str, str] = {}
+    text = posting.description or ""
+    title = posting.title
+
+    tracks = detect_tracks(posting)
+    wanted = set(profile.tracks)
+    if not tracks or not (set(tracks) & wanted):
+        reasons.append(RejectionReason.NO_TRACK)
+        evidence["track"] = title
+
+    is_intern = Track.INTERN in tracks
+    is_new_grad = bool(NEW_GRAD_TITLE.search(title))
+
+    # Seniority: a new-grad or intern title overrides an incidental keyword.
+    if not is_intern and not is_new_grad:
+        hit = SENIORITY.search(title)
+        if hit and not SENIORITY_EXCEPTIONS.search(title):
+            reasons.append(RejectionReason.SENIORITY)
+            evidence["seniority"] = hit.group(0)
+
+    # Years of experience.
+    years, years_text = required_years(text)
+    if years is not None and years > profile.max_years_experience:
+        reasons.append(RejectionReason.EXPERIENCE)
+        evidence["experience"] = years_text
+
+    # Work authorisation.
+    if profile.needs_sponsorship:
+        if NO_SPONSORSHIP.search(text):
+            reasons.append(RejectionReason.SPONSORSHIP)
+            evidence["sponsorship"] = _first(NO_SPONSORSHIP, text)
+        elif CITIZENSHIP.search(text):
+            reasons.append(RejectionReason.SPONSORSHIP)
+            evidence["citizenship"] = _first(CITIZENSHIP, text)
+    if CLEARANCE.search(text):
+        reasons.append(RejectionReason.CLEARANCE)
+        evidence["clearance"] = _first(CLEARANCE, text)
+
+    # Degree.
+    if PHD_TITLE.search(title):
+        reasons.append(RejectionReason.DEGREE)
+        evidence["degree"] = title
+    elif PHD_REQUIRED.search(text):
+        reasons.append(RejectionReason.DEGREE)
+        evidence["degree"] = _first(PHD_REQUIRED, text)
+
+    # Internship term: only accept the term you can actually work.
+    if is_intern:
+        if OTHER_TERM.search(f"{title} {text[:2000]}") and not FALL_TERM.search(
+            f"{title} {text[:2000]}"
+        ):
+            reasons.append(RejectionReason.TERM)
+            evidence["term"] = _first(OTHER_TERM, f"{title} {text[:2000]}")
+
+    # Graduation window: a req naming a class year you are not in.
+    for match in GRAD_YEAR.finditer(text):
+        year = int(match.group(2))
+        if abs(year - profile.graduation.year) > 1:
+            reasons.append(RejectionReason.GRADUATION)
+            evidence["graduation"] = re.sub(r"\s+", " ", match.group(0)).strip()
+            break
+
+    # Location. The posting's own location field is authoritative; a foreign
+    # city there disqualifies even when the body mentions US offices.
+    location = posting.location
+    if location:
+        foreign = NON_US_LOCATION.search(location)
+        if foreign and not US_HINT.search(location):
+            reasons.append(RejectionReason.LOCATION)
+            evidence["location"] = f"{location} (matched '{foreign.group(0)}')"
+        elif not foreign and not (REMOTE.search(location) or US_HINT.search(location)):
+            # Ambiguous location string: fall back to the top of the description.
+            head = text[:1500]
+            if not (REMOTE.search(head) or US_HINT.search(head)):
+                reasons.append(RejectionReason.LOCATION)
+                evidence["location"] = location
+
+    verdict = Verdict.REJECTED if reasons else Verdict.ELIGIBLE
+    return Eligibility(verdict=verdict, reasons=reasons, evidence=evidence, tracks=tracks)
