@@ -16,8 +16,7 @@ GREENHOUSE_PAYLOAD = {
             "first_published": "2026-07-01T12:00:00-04:00",
             "departments": [{"name": "Engineering"}],
             "content": (
-                "&lt;p&gt;Build &lt;b&gt;things&lt;/b&gt;.&lt;/p&gt;"
-                "&lt;li&gt;0-2 years&lt;/li&gt;"
+                "&lt;p&gt;Build &lt;b&gt;things&lt;/b&gt;.&lt;/p&gt;&lt;li&gt;0-2 years&lt;/li&gt;"
             ),
         }
     ]

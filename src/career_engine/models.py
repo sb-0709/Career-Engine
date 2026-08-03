@@ -37,6 +37,32 @@ class Source(str, Enum):
     WEB_SEARCH = "web_search"
 
 
+class Region(str, Enum):
+    """Where a role is, ranked by how straightforward it is to take.
+
+    An international student on OPT can work in the US immediately and needs no
+    visa at all for their home country; the other tiers are viable but require
+    employer sponsorship, so they are ranked rather than filtered out.
+    """
+
+    US = "us"
+    HOME = "home"  # citizenship country - no visa needed
+    TIER2 = "tier2"  # sponsorship routine: UK, Canada, EU
+    TIER3 = "tier3"  # sponsorship possible but slower
+    OTHER = "other"
+
+    @property
+    def rank(self) -> int:
+        order = {
+            Region.US: 0,
+            Region.TIER2: 1,
+            Region.HOME: 2,
+            Region.TIER3: 3,
+            Region.OTHER: 4,
+        }
+        return order[self]
+
+
 class Verdict(str, Enum):
     """Outcome of the deterministic eligibility gate."""
 
@@ -139,6 +165,7 @@ class Eligibility(BaseModel):
     reasons: list[RejectionReason] = Field(default_factory=list)
     evidence: dict[str, str] = Field(default_factory=dict)
     tracks: list[Track] = Field(default_factory=list)
+    region: Region = Region.OTHER
 
     @property
     def eligible(self) -> bool:

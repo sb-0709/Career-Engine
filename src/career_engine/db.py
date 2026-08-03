@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
 
-from .models import Eligibility, JobPosting, Source, Track, Verdict
+from .models import Eligibility, JobPosting, Region, Source, Track, Verdict
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS eligibility (
     reasons     TEXT NOT NULL,
     evidence    TEXT NOT NULL,
     tracks      TEXT NOT NULL,
+    region      TEXT NOT NULL DEFAULT 'other',
     evaluated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_elig_verdict ON eligibility(verdict);
@@ -128,18 +129,20 @@ def upsert_jobs(conn: sqlite3.Connection, postings: Iterable[JobPosting]) -> tup
 
 def save_eligibility(conn: sqlite3.Connection, job_id: str, result: Eligibility) -> None:
     conn.execute(
-        """INSERT INTO eligibility (job_id, verdict, reasons, evidence, tracks, evaluated_at)
-           VALUES (?,?,?,?,?,?)
+        """INSERT INTO eligibility
+               (job_id, verdict, reasons, evidence, tracks, region, evaluated_at)
+           VALUES (?,?,?,?,?,?,?)
            ON CONFLICT(job_id) DO UPDATE SET
              verdict=excluded.verdict, reasons=excluded.reasons,
              evidence=excluded.evidence, tracks=excluded.tracks,
-             evaluated_at=excluded.evaluated_at""",
+             region=excluded.region, evaluated_at=excluded.evaluated_at""",
         (
             job_id,
             result.verdict.value,
             json.dumps([r.value for r in result.reasons]),
             json.dumps(result.evidence),
             json.dumps([t.value for t in result.tracks]),
+            result.region.value,
             datetime.utcnow().isoformat(timespec="seconds"),
         ),
     )
@@ -160,10 +163,14 @@ def row_to_posting(row: sqlite3.Row) -> JobPosting:
 
 
 def eligible_jobs(conn: sqlite3.Connection, track: Track | None = None) -> list[sqlite3.Row]:
-    sql = """SELECT j.*, e.tracks FROM jobs j
+    """Eligible postings, US first then by sponsorship friction, newest first."""
+    sql = """SELECT j.*, e.tracks, e.region FROM jobs j
              JOIN eligibility e ON e.job_id = j.job_id
              WHERE e.verdict = ?"""
     rows = conn.execute(sql, (Verdict.ELIGIBLE.value,)).fetchall()
-    if track is None:
-        return rows
-    return [r for r in rows if track.value in json.loads(r["tracks"])]
+    if track is not None:
+        rows = [r for r in rows if track.value in json.loads(r["tracks"])]
+    # Two stable passes: newest first, then grouped by region rank.
+    rows.sort(key=lambda r: (r["posted_at"] or "", r["first_seen"]), reverse=True)
+    rows.sort(key=lambda r: Region(r["region"]).rank)
+    return rows

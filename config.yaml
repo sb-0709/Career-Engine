@@ -9,10 +9,19 @@ profile:
   # fail. Two is deliberate: "0-2 years" reqs are the new-grad band.
   max_years_experience: 2
 
-  locations:
-    - United States
-    - Remote
-    - New York
+  # Regions to include, in the order they are ranked in `ce list`:
+  #   us     - work immediately on OPT/STEM-OPT, no employer paperwork needed
+  #   tier2  - UK, Canada, EU: employer sponsorship is routine and lottery-free
+  #            (and Columbia qualifies you for the UK High Potential Individual
+  #             visa, which needs no job offer at all)
+  #   home   - India: no visa required, but usually a large pay cut
+  #   tier3  - Australia, Singapore, Japan: sponsorship slower, fewer new-grad reqs
+  #   other  - everywhere else
+  # Delete a line to filter that region out completely.
+  regions:
+    - us
+    - tier2
+    - home
 
   # Postings older than this are deprioritised - new-grad reqs fill fast and
   # applying to a month-old posting is usually wasted effort.

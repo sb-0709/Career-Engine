@@ -35,12 +35,13 @@ ce stats           # counts by track, source, and rejection reason
 A representative run over the 37 boards in `companies.yaml`:
 
 ```
-6799 postings fetched | 221 eligible | 6578 filtered out
+7271 postings fetched | 351 eligible | 6762 filtered out
 
- no_track_match        4698     seniority              3972
- experience_required   3937     location               2400
- no_sponsorship         370     clearance_required      256
+ no_track_match        5183     seniority              4303
+ experience_required   4183     location               1073
+ no_sponsorship         369     clearance_required      258
  graduation_ineligible   87     wrong_term               28
+ degree_mismatch         24
 ```
 
 That ratio is the point. Roughly 97% of what a board returns is noise for one
@@ -74,9 +75,10 @@ company+title+location key collapses roles cross-posted to two boards.
 | sponsorship | postings that explicitly refuse visa sponsorship, or require citizenship |
 | clearance | security clearance, TS/SCI, polygraph |
 | degree | PhD in the title, or required in the body |
+| function | non-engineering roles that name a technology, e.g. "Recruiter, Applied AI" |
 | term | internships for a term other than the one you can work |
 | graduation | a class year more than a year from yours |
-| location | a foreign office in the posting's own location field |
+| location | regions switched off in your profile (see below) |
 | track | titles outside your six role families |
 
 Rejections are **stored, not discarded**, together with the exact sentence that
@@ -91,8 +93,23 @@ questions like "what was my callback rate by resume variant" answerable later.
 ## Configuration
 
 `config.yaml` is your search profile - graduation date, maximum years of
-experience, locations, whether you need sponsorship, and which of the six
-tracks (`swe`, `ai`, `ml`, `data`, `quant`, `intern`) to include.
+experience, whether you need sponsorship, and which of the six tracks (`swe`,
+`ai`, `ml`, `data`, `quant`, `intern`) to include.
+
+**Location is a ranking, not a filter.** An international student can work in
+more places than a US-only search suggests, so postings are classified into
+regions and sorted by how much visa friction each involves:
+
+| region | meaning |
+| --- | --- |
+| `us` | work immediately on OPT/STEM-OPT, no employer paperwork |
+| `tier2` | UK, Canada, EU - sponsorship routine and lottery-free |
+| `home` | country of citizenship, no visa needed |
+| `tier3` | Australia, Singapore, Japan - slower, fewer new-grad reqs |
+| `other` | everywhere else |
+
+`ce list` shows US roles first, then tier2, and so on. Deleting a region from
+`config.yaml` filters it out entirely.
 
 `companies.yaml` is the target list. Adding a company is one line; find the slug
 in the URL of any job link on their careers page.
@@ -109,7 +126,7 @@ in the URL of any job link on their careers page.
 ## Tests
 
 ```bash
-pytest        # 58 tests, no network access required
+pytest        # 78 tests, no network access required
 ruff check .
 ```
 

@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, Field
 
-from .models import Source, Track
+from .models import Region, Source, Track
 
 DEFAULT_CONFIG = Path("config.yaml")
 DEFAULT_COMPANIES = Path("companies.yaml")
@@ -22,7 +22,16 @@ class Profile(BaseModel):
     graduation: date = date(2026, 12, 31)
     # A req demanding more than this many years of experience is a hard fail.
     max_years_experience: int = 2
-    locations: list[str] = Field(default_factory=lambda: ["United States", "Remote", "New York"])
+    # Regions to include, ranked by how straightforward each is to take:
+    #   us     - work immediately on OPT, no employer paperwork
+    #   tier2  - UK / Canada / EU, sponsorship routine and lottery-free
+    #   home   - country of citizenship, no visa needed
+    #   tier3  - Australia / Singapore / Japan, sponsorship slower
+    #   other  - everywhere else
+    # Remove a value to filter that region out entirely.
+    regions: list[str] = Field(
+        default_factory=lambda: [Region.US.value, Region.TIER2.value, Region.HOME.value]
+    )
     # Postings older than this are deprioritised: new-grad reqs fill fast.
     stale_after_days: int = 21
     needs_sponsorship: bool = True

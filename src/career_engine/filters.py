@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 
 from .config import Profile
-from .models import Eligibility, JobPosting, RejectionReason, Track, Verdict
+from .models import Eligibility, JobPosting, Region, RejectionReason, Track, Verdict
 
 # --------------------------------------------------------------------------
 # Title-level signals
@@ -40,6 +40,53 @@ NEW_GRAD_TITLE = re.compile(
     r"graduate\s+(program|scheme|engineer)|associate\s+software|20\d\d\s+grad)\b",
     re.I,
 )
+
+# Non-engineering functions. These titles routinely name the technology they
+# support - "Recruiter, Applied AI", "Product Manager, Machine Learning" - so a
+# track keyword alone is not evidence that a role is an engineering one.
+NON_ENGINEERING = re.compile(
+    r"\b(recruit\w*|talent\s+(acquisition|partner)|sourcer|people\s+(ops|partner)|hr\b|"
+    r"product\s+manager|product\s+owner|program\s+manager|project\s+manager|"
+    r"technical\s+program\s+manager|tpm\b|product\s+marketing|"
+    r"sales|account\s+(executive|manager)|business\s+development|partnerships|"
+    r"customer\s+success|solutions?\s+(consultant|architect|specialist)|"
+    r"marketing|content\s+(writer|strategist)|copywriter|communications|"
+    r"designer|design\s+(lead|manager)|ux\s+research\w*|"
+    r"legal|counsel|paralegal|compliance\s+officer|finance|accountant|controller|"
+    r"office\s+manager|executive\s+assistant|administrative|"
+    r"teacher|instructor|curriculum|"
+    r"support\s+(specialist|agent)|technical\s+writer|"
+    r"trust\s+and\s+safety|policy\s+(analyst|manager)|"
+    r"trading\s+(operations|support)|risk\s+manager)\b",
+    re.I,
+)
+
+# An engineering noun in the title outweighs a non-engineering keyword, so
+# "Software Engineer, Sales Platform" survives while "Recruiter, Applied AI"
+# does not.
+ENGINEERING_HEAD = re.compile(
+    r"\b(engineer|engineering|developer|programmer|scientist|researcher|research\s+engineer|"
+    r"architect\s+engineer|sde|swe)\b",
+    re.I,
+)
+
+# Titles that contain an engineering noun but are not engineering jobs.
+ALWAYS_NON_ENGINEERING = re.compile(
+    r"\b(sales\s+engineer|solutions?\s+engineer|pre[- ]?sales|customer\s+engineer|"
+    r"support\s+engineer|field\s+engineer|recruiter|technical\s+recruiter|"
+    r"engineering\s+manager|manager,?\s+engineering|director\s+of\s+engineering)\b",
+    re.I,
+)
+
+
+def is_engineering_role(title: str) -> bool:
+    """Whether a title describes a job you would actually do."""
+    if ALWAYS_NON_ENGINEERING.search(title):
+        return False
+    if NON_ENGINEERING.search(title) and not ENGINEERING_HEAD.search(title):
+        return False
+    return True
+
 
 TRACK_PATTERNS: dict[Track, re.Pattern[str]] = {
     Track.SWE: re.compile(
@@ -148,22 +195,42 @@ OTHER_TERM = re.compile(r"\b(summer|spring|winter)\s*20?2[5-9]\b", re.I)
 
 GRAD_YEAR = re.compile(r"\b(graduat\w+|class\s+of|degree)\b[^.\n]{0,60}\b(20[2-3]\d)\b", re.I)
 
-# Countries and cities that place a role outside the US. Checked against the
-# location field only - a description mentioning "our London office" must not
-# disqualify a New York req.
-NON_US_LOCATION = re.compile(
-    r"\b(india|canada|united\s+kingdom|uk\b|england|ireland|germany|france|netherlands|"
-    r"amsterdam|london|dublin|berlin|munich|paris|zurich|switzerland|sweden|stockholm|"
-    r"norway|denmark|aarhus|copenhagen|poland|warsaw|krakow|spain|madrid|barcelona|"
-    r"portugal|lisbon|italy|milan|israel|tel\s+aviv|singapore|japan|tokyo|china|shanghai|"
-    r"beijing|hong\s+kong|korea|seoul|australia|sydney|melbourne|new\s+zealand|brazil|"
-    r"sao\s+paulo|mexico|argentina|chile|colombia|bogota|south\s+africa|nigeria|kenya|"
-    r"uae|dubai|abu\s+dhabi|saudi|qatar|taiwan|taipei|vietnam|philippines|manila|"
-    r"indonesia|jakarta|thailand|bangkok|malaysia|kuala\s+lumpur|bengaluru|bangalore|"
-    r"hyderabad|pune|mumbai|delhi|gurugram|noida|chennai|toronto|vancouver|montreal|"
-    r"ottawa|waterloo,\s*on)\b",
-    re.I,
-)
+# Region classification. Locations are ranked, not filtered: an international
+# student can work anywhere, the tiers only differ in how much sponsorship
+# friction is involved.
+REGION_PATTERNS: list[tuple[Region, re.Pattern[str]]] = [
+    (
+        Region.HOME,
+        re.compile(
+            r"\b(india|bengaluru|bangalore|hyderabad|pune|mumbai|new\s+delhi|delhi|gurugram|"
+            r"gurgaon|noida|chennai|kolkata|ahmedabad|jaipur)\b",
+            re.I,
+        ),
+    ),
+    (
+        Region.TIER2,
+        # Skilled Worker (UK), Global Talent Stream (Canada), EU Blue Card - all
+        # employer-sponsored but without a lottery.
+        re.compile(
+            r"\b(united\s+kingdom|uk\b|england|scotland|london|manchester|cambridge,?\s*uk|"
+            r"edinburgh|canada|toronto|vancouver|montreal|ottawa|waterloo,?\s*on|calgary|"
+            r"ireland|dublin|netherlands|amsterdam|germany|berlin|munich|france|paris|"
+            r"switzerland|zurich|geneva|sweden|stockholm|denmark|copenhagen|aarhus|"
+            r"norway|oslo|spain|madrid|barcelona|portugal|lisbon|poland|warsaw|krakow|"
+            r"italy|milan|rome|austria|vienna|belgium|brussels|finland|helsinki)\b",
+            re.I,
+        ),
+    ),
+    (
+        Region.TIER3,
+        re.compile(
+            r"\b(australia|sydney|melbourne|brisbane|new\s+zealand|auckland|singapore|"
+            r"japan|tokyo|hong\s+kong|korea|seoul|taiwan|taipei|israel|tel\s+aviv|"
+            r"uae|dubai|abu\s+dhabi|qatar|saudi)\b",
+            re.I,
+        ),
+    ),
+]
 
 REMOTE = re.compile(r"\bremote\b", re.I)
 US_HINT = re.compile(
@@ -184,11 +251,41 @@ def _first(pattern: re.Pattern[str], text: str, window: int = 160) -> str:
 
 
 def detect_tracks(posting: JobPosting) -> list[Track]:
+    """Role families a posting belongs to, or none if it is not an engineering job.
+
+    The department is consulted for the technology tracks but never for the
+    engineering test: a recruiter sitting in the Engineering department is still
+    a recruiter.
+    """
+    if not is_engineering_role(posting.title):
+        return []
     haystack = f"{posting.title} {posting.department}"
     tracks = [t for t, pat in TRACK_PATTERNS.items() if pat.search(haystack)]
     if INTERN_TITLE.search(posting.title):
         tracks.append(Track.INTERN)
     return tracks
+
+
+def classify_region(posting: JobPosting, text: str = "") -> Region:
+    """Which region a posting is in, from its own location field.
+
+    The location field is authoritative: a New York req whose description
+    mentions a London office is still a New York req. Only when the location is
+    uselessly vague ("North America", "Remote") is the description consulted.
+    """
+    location = posting.location or ""
+    if US_HINT.search(location):
+        return Region.US
+    for region, pattern in REGION_PATTERNS:
+        if pattern.search(location):
+            return region
+    head = text[:1500]
+    if US_HINT.search(head) or REMOTE.search(location):
+        return Region.US
+    for region, pattern in REGION_PATTERNS:
+        if pattern.search(head):
+            return region
+    return Region.OTHER
 
 
 def required_years(text: str) -> tuple[int | None, str]:
@@ -276,20 +373,14 @@ def evaluate(posting: JobPosting, profile: Profile) -> Eligibility:
             evidence["graduation"] = re.sub(r"\s+", " ", match.group(0)).strip()
             break
 
-    # Location. The posting's own location field is authoritative; a foreign
-    # city there disqualifies even when the body mentions US offices.
-    location = posting.location
-    if location:
-        foreign = NON_US_LOCATION.search(location)
-        if foreign and not US_HINT.search(location):
-            reasons.append(RejectionReason.LOCATION)
-            evidence["location"] = f"{location} (matched '{foreign.group(0)}')"
-        elif not foreign and not (REMOTE.search(location) or US_HINT.search(location)):
-            # Ambiguous location string: fall back to the top of the description.
-            head = text[:1500]
-            if not (REMOTE.search(head) or US_HINT.search(head)):
-                reasons.append(RejectionReason.LOCATION)
-                evidence["location"] = location
+    # Location becomes a ranking, not a rejection - except for regions the
+    # profile has switched off entirely.
+    region = classify_region(posting, text)
+    if region.value not in profile.regions:
+        reasons.append(RejectionReason.LOCATION)
+        evidence["location"] = f"{posting.location or 'unknown'} -> region '{region.value}'"
 
     verdict = Verdict.REJECTED if reasons else Verdict.ELIGIBLE
-    return Eligibility(verdict=verdict, reasons=reasons, evidence=evidence, tracks=tracks)
+    return Eligibility(
+        verdict=verdict, reasons=reasons, evidence=evidence, tracks=tracks, region=region
+    )

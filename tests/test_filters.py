@@ -3,8 +3,13 @@ from datetime import date
 import pytest
 
 from career_engine.config import Profile
-from career_engine.filters import detect_tracks, evaluate, required_years
-from career_engine.models import JobPosting, RejectionReason, Source, Track
+from career_engine.filters import (
+    classify_region,
+    detect_tracks,
+    evaluate,
+    required_years,
+)
+from career_engine.models import JobPosting, Region, RejectionReason, Source, Track
 
 
 def job(title: str, description: str = "", location: str = "New York, NY") -> JobPosting:
@@ -165,11 +170,13 @@ def test_graduation_year_mismatch(profile):
 # ----------------------------------------------------------------- location
 
 
-def test_non_us_location_rejected(profile):
+def test_india_role_is_home_region_and_eligible(profile):
+    # No visa is needed in the country of citizenship, so it is ranked, not cut.
     result = evaluate(
-        job("Software Engineer", "Join our team.", location="Bengaluru, India"), profile
+        job("Software Engineer", "0-2 years of experience.", location="Bengaluru, India"), profile
     )
-    assert RejectionReason.LOCATION in result.reasons
+    assert result.region is Region.HOME
+    assert result.eligible, result.reasons
 
 
 def test_remote_accepted(profile):
@@ -193,20 +200,45 @@ def test_rejection_records_the_triggering_text(profile):
 
 
 @pytest.mark.parametrize(
-    "location",
+    "location,expected",
     [
-        "Amsterdam, Netherlands",
-        "Aarhus, Central Denmark Region",
-        "London, UK",
-        "Bengaluru, India",
-        "Toronto, Canada",
-        "Singapore",
+        ("Chicago, IL", Region.US),
+        ("London, UK", Region.TIER2),
+        ("Toronto, Canada", Region.TIER2),
+        ("Amsterdam, Netherlands", Region.TIER2),
+        ("Aarhus, Central Denmark Region", Region.TIER2),
+        ("Bengaluru, India", Region.HOME),
+        ("Sydney, Australia", Region.TIER3),
+        ("Singapore", Region.TIER3),
+        ("Sao Paulo, Brazil", Region.OTHER),
     ],
 )
-def test_foreign_office_rejected_even_when_body_mentions_us(location, profile):
+def test_region_classification(location, expected):
+    assert classify_region(job("Software Engineer", location=location)) is expected
+
+
+def test_location_field_beats_a_us_mention_in_the_body():
+    # A New York office named in the body must not turn a London req into a US one.
     body = "Acme is headquartered in New York, United States, with offices worldwide."
-    result = evaluate(job("Graduate Software Engineer", body, location=location), profile)
+    assert classify_region(job("Engineer", body, location="London, UK")) is Region.TIER2
+
+
+def test_vague_location_falls_back_to_the_description():
+    posting = job("Software Engineer", "This role is based in Austin, TX.", location="Worldwide")
+    assert classify_region(posting, posting.description) is Region.US
+
+
+def test_uk_role_is_eligible_but_ranked_below_us(profile):
+    result = evaluate(job("Graduate Software Engineer", "Join us.", location="London, UK"), profile)
+    assert result.eligible, result.reasons
+    assert result.region.rank > Region.US.rank
+
+
+def test_region_switched_off_in_the_profile_is_rejected(profile):
+    profile.regions = ["us"]
+    result = evaluate(job("Graduate Software Engineer", "Join us.", location="London, UK"), profile)
     assert RejectionReason.LOCATION in result.reasons
+    assert "tier2" in result.evidence["location"]
 
 
 def test_us_city_in_a_country_named_location_still_passes(profile):
@@ -227,3 +259,56 @@ def test_phd_in_title_rejected(profile):
         profile,
     )
     assert RejectionReason.DEGREE in result.reasons
+
+
+# ------------------------------------------------- non-engineering functions
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Recruiter, Applied AI",
+        "Technical Recruiter, Machine Learning",
+        "Product Manager, AI Platform",
+        "Technical Program Manager, Machine Learning",
+        "Solutions Engineer, Data Platform",
+        "Sales Engineer, AI",
+        "Engineering Manager, Machine Learning",
+        "UX Researcher, AI Products",
+    ],
+)
+def test_non_engineering_titles_get_no_track(title, profile):
+    # These titles name the technology they support, so a track keyword alone is
+    # not evidence that the job is one you would actually do.
+    assert detect_tracks(job(title)) == []
+    assert RejectionReason.NO_TRACK in evaluate(job(title), profile).reasons
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Software Engineer, Sales Platform",
+        "Machine Learning Engineer, Marketing Science",
+        "Backend Engineer, Recruiting Products",
+        "Data Engineer, Finance Systems",
+    ],
+)
+def test_engineering_roles_on_business_teams_survive(title):
+    # The team a role supports must not disqualify the role itself.
+    assert detect_tracks(job(title)) != []
+
+
+def test_recruiter_in_the_engineering_department_is_still_rejected(profile):
+    # The department is consulted for technology tracks but never for the
+    # engineering test.
+    posting = JobPosting(
+        company="Acme",
+        title="Recruiter, Applied AI",
+        location="San Francisco, CA",
+        description="Hire engineers.",
+        apply_url="https://acme.com/jobs/recruiter",
+        source=Source.GREENHOUSE,
+        department="Engineering",
+    )
+    assert detect_tracks(posting) == []
+    assert RejectionReason.NO_TRACK in evaluate(posting, profile).reasons

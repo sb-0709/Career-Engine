@@ -61,6 +61,7 @@ def ingest(
 @app.command("list")
 def list_jobs(
     track: str = typer.Option(None, "--track", help="swe|ai|ml|data|quant|intern"),
+    region: str = typer.Option(None, "--region", help="us|tier2|home|tier3|other"),
     limit: int = typer.Option(40, "--limit"),
     config: Path = typer.Option(DEFAULT_CONFIG, "--config"),
     companies: Path = typer.Option(DEFAULT_COMPANIES, "--companies"),
@@ -70,21 +71,25 @@ def list_jobs(
     selected = Track(track) if track else None
     with db.connect(settings.db_path) as conn:
         rows = db.eligible_jobs(conn, selected)
+    if region:
+        rows = [r for r in rows if r["region"] == region]
 
-    rows.sort(key=lambda r: (r["posted_at"] or "", r["first_seen"]), reverse=True)
     table = Table(show_lines=False)
     table.add_column("id", style="dim", no_wrap=True)
     table.add_column("company")
     table.add_column("title")
     table.add_column("location")
+    table.add_column("region", no_wrap=True)
     table.add_column("posted", no_wrap=True)
     table.add_column("tracks", style="cyan")
     for row in rows[:limit]:
+        where = row["region"]
         table.add_row(
             row["job_id"][:8],
             row["company"],
             row["title"][:60],
             (row["location"] or "")[:28],
+            f"[green]{where}[/green]" if where == "us" else f"[yellow]{where}[/yellow]",
             row["posted_at"] or "-",
             ",".join(json.loads(row["tracks"])),
         )
@@ -102,7 +107,7 @@ def why(
     settings = _settings(config, companies)
     with db.connect(settings.db_path) as conn:
         row = conn.execute(
-            """SELECT j.*, e.verdict, e.reasons, e.evidence, e.tracks
+            """SELECT j.*, e.verdict, e.reasons, e.evidence, e.tracks, e.region
                FROM jobs j LEFT JOIN eligibility e ON e.job_id = j.job_id
                WHERE j.job_id LIKE ?""",
             (job_id + "%",),
@@ -115,6 +120,7 @@ def why(
     console.print(f"{row['location'] or 'n/a'} | posted {row['posted_at'] or 'unknown'}")
     console.print(row["apply_url"])
     console.print(f"tracks: {', '.join(json.loads(row['tracks'] or '[]')) or 'none'}")
+    console.print(f"region: {row['region'] or 'unknown'}")
     verdict = row["verdict"] or "not evaluated"
     colour = "green" if verdict == "eligible" else "red"
     console.print(f"verdict: [{colour}]{verdict}[/{colour}]")
@@ -133,17 +139,19 @@ def stats(
     settings = _settings(config, companies)
     with db.connect(settings.db_path) as conn:
         total = conn.execute("SELECT COUNT(*) c FROM jobs").fetchone()["c"]
-        rows = conn.execute("SELECT verdict, reasons, tracks FROM eligibility").fetchall()
+        rows = conn.execute("SELECT verdict, reasons, tracks, region FROM eligibility").fetchall()
         by_source = conn.execute(
             "SELECT source, COUNT(*) c FROM jobs GROUP BY source ORDER BY c DESC"
         ).fetchall()
 
     tracks: dict[str, int] = {}
     reasons: dict[str, int] = {}
+    regions: dict[str, int] = {}
     eligible = 0
     for row in rows:
         if row["verdict"] == "eligible":
             eligible += 1
+            regions[row["region"]] = regions.get(row["region"], 0) + 1
             for t in json.loads(row["tracks"]):
                 tracks[t] = tracks.get(t, 0) + 1
         for r in json.loads(row["reasons"]):
@@ -154,6 +162,7 @@ def stats(
     )
     for title, data in (
         ("Eligible by track", tracks),
+        ("Eligible by region", regions),
         ("Rejections by reason", reasons),
         ("Postings by source", {r["source"]: r["c"] for r in by_source}),
     ):
