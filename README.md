@@ -35,17 +35,17 @@ ce stats           # counts by track, source, and rejection reason
 A representative run over the 37 boards in `companies.yaml`:
 
 ```
-7271 postings fetched | 351 eligible | 6762 filtered out
+17843 postings fetched | 1644 eligible | 15066 filtered out
 
- no_track_match        5183     seniority              4303
- experience_required   4183     location               1073
- no_sponsorship         369     clearance_required      258
- graduation_ineligible   87     wrong_term               28
- degree_mismatch         24
+ no_track_match       10688     seniority              8248
+ experience_required   7531     location               2671
+ no_sponsorship         665     wrong_term              519
+ clearance_required     326     degree_mismatch         316
+ graduation_ineligible   96     contract_role            63
 ```
 
-That ratio is the point. Roughly 97% of what a board returns is noise for one
-specific candidate, and reading it manually is where a job search dies.
+That ratio is the point. Roughly 90% of what these boards return is noise for
+one specific candidate, and reading it manually is where a job search dies.
 
 ## How it works
 
@@ -54,12 +54,39 @@ companies.yaml ──> source adapters ──> dedup ──> eligibility gate �
                    greenhouse                     (deterministic)       │
                    lever                                                │
                    ashby                                                v
-                                                                    ce list / why
+                   workday                                          ce list / why
+                   github_list
 ```
 
-**Sources.** One adapter per ATS. Each returns the full job description in the
-same response as the listing, so no per-posting fetch is needed. Every slug in
-`companies.yaml` is verified against the live API.
+**Sources.** One adapter per system. Every slug in `companies.yaml` is verified
+against the live API rather than guessed.
+
+| source | shape | notes |
+| --- | --- | --- |
+| `greenhouse` | one request per company | full description included |
+| `lever` | one request per company | full description included |
+| `ashby` | one request per company | full description included |
+| `workday` | paged listing + one request per posting | slug is `tenant:wdN:site` |
+| `github_list` | one request per repo | thousands of employers, no description |
+
+Two of those need explaining.
+
+**Workday** hosts a separate tenant per employer, caps its page size at 20, and
+omits the description from the listing - so a 2,000-req tenant would be 100
+listing requests plus 2,000 detail requests. The listing does carry the title,
+so titles are filtered *before* any description is fetched, which turns ~2,000
+detail requests into a few dozen. Its rate limiting is real, and 429s are
+retried with backoff.
+
+**Community lists** (SimplifyJobs, cvrve) are bot-maintained repos that watch
+thousands of boards and land a new req within hours - the lowest-latency source
+that exists for a new-grad search, and by far the widest reach. The cost is that
+a listing has no job description, only a title and a few structured fields, so a
+verdict from this source rests on less evidence than one from a board. Those
+structured fields (term, degrees accepted, sponsorship) are rendered into
+sentences the existing gate reads the same way it reads a real job ad, rather
+than being given a second parsing path. Where the same req appears here and on a
+board, dedup keeps one row.
 
 **Dedup.** The primary key is a hash of the *canonical* apply URL, with tracking
 parameters (`utm_*`, `gh_src`, `ref`) stripped but identifiers (`gh_jid`) kept -
@@ -112,22 +139,27 @@ regions and sorted by how much visa friction each involves:
 `ce list` shows US roles first, then tier2, and so on. Deleting a region from
 `config.yaml` filters it out entirely.
 
-`companies.yaml` is the target list. Adding a company is one line; find the slug
-in the URL of any job link on their careers page.
+`companies.yaml` is the target list - 87 targets across AI labs, big tech,
+quant, fintech, and a deliberate international tier. Adding a company is one
+line; find the slug in the URL of any job link on their careers page.
+
+Region settings can only surface what these boards hold, so international
+coverage is a company-list problem rather than a filter one: `home` returns
+little because few of these employers post India roles, and fixing that means
+adding companies that hire there.
 
 ## Known gaps
 
 - Two Sigma, Citadel, Citadel Securities, Hudson River Trading and SIG run
   bespoke portals with no public board API. They need dedicated scrapers.
-- Workday and SmartRecruiters adapters are not written yet; Workday in
-  particular unlocks most large enterprises.
-- The community new-grad GitHub lists are not ingested yet. They are the
-  fastest-moving source that exists for this profile.
+- No SmartRecruiters adapter yet (Canva, Wise, Freshworks, Grab).
+- 1,644 eligible roles is more than anyone can read. Ranking them is stage 3's
+  job - the gate answers "may I apply", not "should I".
 
 ## Tests
 
 ```bash
-pytest        # 91 tests, no network access required
+pytest        # 111 tests, no network access required
 ruff check .
 ```
 

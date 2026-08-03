@@ -68,3 +68,86 @@ companies:
   # ----------------------------------------------------- Health / research
   - {name: Benchling,            source: ashby,      slug: benchling,            priority: 3}
   - {name: Recursion,            source: greenhouse, slug: recursionpharmaceuticals, priority: 3}
+
+  # ==========================================================================
+  # Community aggregator lists
+  #
+  # Bot-maintained repos that watch thousands of boards and land a new req
+  # within hours. Reach far beyond any fixed company list, but carry no job
+  # description - see sources/github_list.py. The slug is the repo path.
+  # ==========================================================================
+  - {name: Simplify New Grad,    source: github_list, slug: "SimplifyJobs/New-Grad-Positions",   priority: 1}
+  - {name: Simplify Internships, source: github_list, slug: "SimplifyJobs/Summer2026-Internships", priority: 1,
+     notes: "Despite the name this holds 560+ Fall 2026 co-op reqs"}
+  - {name: cvrve New Grad,       source: github_list, slug: "vanshb03/New-Grad-2026",            priority: 2}
+  - {name: cvrve Internships,    source: github_list, slug: "vanshb03/Summer2026-Internships",   priority: 2}
+
+  # ==========================================================================
+  # Workday tenants
+  #
+  # Slug is "tenant:wdN:site", read off the company's own careers URL. These
+  # are the large enterprises that never appear on Greenhouse or Lever.
+  # Each costs dozens of requests, so keep this list intentional.
+  # ==========================================================================
+  - {name: NVIDIA,               source: workday, slug: "nvidia:wd5:NVIDIAExternalCareerSite",   priority: 1}
+  - {name: Salesforce,           source: workday, slug: "salesforce:wd12:External_Career_Site",  priority: 2}
+  - {name: Adobe,                source: workday, slug: "adobe:wd5:external_experienced",        priority: 2}
+  - {name: BlackRock,            source: workday, slug: "blackrock:wd1:BlackRock_Professional",  priority: 2}
+  - {name: Mastercard,           source: workday, slug: "mastercard:wd1:CorporateCareers",       priority: 2}
+  - {name: PayPal,              source: workday, slug: "paypal:wd1:jobs",                       priority: 2}
+  - {name: Autodesk,             source: workday, slug: "autodesk:wd1:Ext",                      priority: 3}
+  - {name: Broadcom,             source: workday, slug: "broadcom:wd1:External_Career",          priority: 3}
+  - {name: Micron,               source: workday, slug: "micron:wd1:External",                   priority: 3}
+  - {name: Workday,              source: workday, slug: "workday:wd5:Workday",                   priority: 3}
+  - {name: Zillow,               source: workday, slug: "zillow:wd5:Zillow_Group_External",       priority: 3}
+  - {name: AstraZeneca,          source: workday, slug: "astrazeneca:wd3:Careers",                priority: 3}
+
+  # ==========================================================================
+  # International tier
+  #
+  # Your region settings can only surface what these boards hold, so covering
+  # the UK, Canada, India and Australia is a company-list problem rather than a
+  # filter one. Every slug below is verified against the live API.
+  # ==========================================================================
+
+  # ------------------------------------------------------------------ UK / EU
+  - {name: Google DeepMind,      source: greenhouse, slug: deepmind,             priority: 1}
+  - {name: Isomorphic Labs,      source: greenhouse, slug: isomorphiclabs,       priority: 2}
+  - {name: ElevenLabs,           source: ashby,      slug: elevenlabs,           priority: 1}
+  - {name: Synthesia,            source: ashby,      slug: synthesia,            priority: 2}
+  - {name: Wayve,                source: greenhouse, slug: wayve,                priority: 2}
+  - {name: Graphcore,            source: greenhouse, slug: graphcore,            priority: 2}
+  - {name: Quantexa,             source: ashby,      slug: quantexa,             priority: 3}
+  - {name: Tractable,            source: ashby,      slug: tractable,            priority: 3}
+  - {name: Helsing,              source: greenhouse, slug: helsing,              priority: 3}
+  - {name: Monzo,                source: greenhouse, slug: monzo,                priority: 2}
+  - {name: GoCardless,           source: greenhouse, slug: gocardless,           priority: 3}
+  - {name: N26,                  source: greenhouse, slug: n26,                  priority: 3}
+  - {name: Adyen,                source: greenhouse, slug: adyen,                priority: 2}
+  - {name: Celonis,              source: greenhouse, slug: celonis,              priority: 3}
+  - {name: Spotify,              source: lever,      slug: spotify,              priority: 2}
+  - {name: DataSnipper,          source: ashby,      slug: datasnipper,          priority: 3}
+  - {name: Man Group,            source: greenhouse, slug: manGroup,             priority: 2}
+  - {name: Flow Traders,         source: greenhouse, slug: flowtraders,          priority: 2}
+  - {name: Virtu Financial,      source: greenhouse, slug: virtu,                priority: 2}
+
+  # ------------------------------------------------------------------- Canada
+  - {name: Wealthsimple,         source: ashby,      slug: wealthsimple,         priority: 2}
+  - {name: 1Password,            source: ashby,      slug: 1password,            priority: 3}
+  - {name: Faire,                source: greenhouse, slug: faire,                priority: 3}
+  - {name: Dialpad,              source: greenhouse, slug: dialpad,              priority: 3}
+  - {name: Hootsuite,            source: greenhouse, slug: hootsuite,            priority: 3}
+
+  # -------------------------------------------------------------------- India
+  - {name: Sarvam AI,            source: ashby,      slug: sarvam,               priority: 2}
+  - {name: Postman,              source: greenhouse, slug: postman,              priority: 2}
+  - {name: PhonePe,              source: greenhouse, slug: phonepe,              priority: 2}
+  - {name: Groww,                source: greenhouse, slug: groww,                priority: 3}
+  - {name: Meesho,               source: lever,      slug: meesho,               priority: 3}
+  - {name: CRED,                 source: lever,      slug: cred,                 priority: 3}
+
+  # ---------------------------------------------------------------- Australia
+  - {name: Airwallex,            source: ashby,      slug: airwallex,            priority: 2}
+  - {name: SafetyCulture,        source: ashby,      slug: safetyculture,        priority: 3}
+  - {name: Culture Amp,          source: greenhouse, slug: cultureamp,           priority: 3}
+  - {name: Octopus Deploy,       source: greenhouse, slug: octopusdeploy,        priority: 3}
