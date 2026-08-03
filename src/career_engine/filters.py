@@ -189,6 +189,16 @@ PHD_REQUIRED = re.compile(
 # A PhD named in the title is a hard requirement, however the body is worded.
 PHD_TITLE = re.compile(r"\b(ph\.?\s?d\.?|doctoral|postdoc\w*)\b", re.I)
 
+# Contract, temp and agency roles. These rarely sponsor a visa and are not what
+# a new-grad search is for - but "contract" also appears innocently in phrases
+# like "smart contract" and "contract testing", so the patterns are specific.
+CONTRACT_TITLE = re.compile(
+    r"\b(contractor|contract\s+(role|position|basis)|"
+    r"\d+[- ]month\s+contract|fixed[- ]term|temp(orary)?\s+(role|position|assignment)|"
+    r"staff\s+aug\w*|c2c\b|w2\s+contract|freelance|part[- ]time)\b",
+    re.I,
+)
+
 # Terms for internship/co-op postings.
 FALL_TERM = re.compile(r"\bfall\s*20?26\b|\bautumn\s*20?26\b|\bfall\s+co-?op\b", re.I)
 OTHER_TERM = re.compile(r"\b(summer|spring|winter)\s*20?2[5-9]\b", re.I)
@@ -348,6 +358,14 @@ def evaluate(posting: JobPosting, profile: Profile) -> Eligibility:
     if CLEARANCE.search(text):
         reasons.append(RejectionReason.CLEARANCE)
         evidence["clearance"] = _first(CLEARANCE, text)
+
+    # Contract and temp work. An internship is a fixed term by definition, so
+    # the rule must not fire on one.
+    if not profile.allow_contract and not is_intern:
+        hit = CONTRACT_TITLE.search(title)
+        if hit:
+            reasons.append(RejectionReason.CONTRACT)
+            evidence["contract"] = hit.group(0)
 
     # Degree.
     if PHD_TITLE.search(title):

@@ -312,3 +312,75 @@ def test_recruiter_in_the_engineering_department_is_still_rejected(profile):
     )
     assert detect_tracks(posting) == []
     assert RejectionReason.NO_TRACK in evaluate(posting, profile).reasons
+
+
+# ----------------------------------------------------------------- contract
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Data Engineer - Contractor",
+        "Software Engineer (Contract Role)",
+        "Backend Developer, 6-month contract",
+        "ML Engineer - Fixed-Term",
+        "Software Engineer, Part-Time",
+        "Freelance Frontend Developer",
+    ],
+)
+def test_contract_roles_rejected(title, profile):
+    result = evaluate(job(title), profile)
+    assert RejectionReason.CONTRACT in result.reasons
+    assert result.evidence.get("contract")
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Software Engineer, Smart Contract Platform",
+        "Backend Engineer - Contract Testing Tooling",
+    ],
+)
+def test_contract_as_a_technical_term_is_not_a_contract_role(title, profile):
+    assert RejectionReason.CONTRACT not in evaluate(job(title), profile).reasons
+
+
+def test_internship_is_not_treated_as_a_contract_role(profile):
+    # An internship is a fixed term by definition; the rule must not fire on it.
+    result = evaluate(
+        job("Software Engineer Intern, Fall 2026", "Fall 2026 co-op, 6-month contract."), profile
+    )
+    assert RejectionReason.CONTRACT not in result.reasons
+
+
+def test_contract_allowed_when_profile_opts_in(profile):
+    profile.allow_contract = True
+    assert (
+        RejectionReason.CONTRACT not in evaluate(job("Data Engineer - Contractor"), profile).reasons
+    )
+
+
+def test_marketing_data_analyst_contractor_is_rejected(profile):
+    # The posting that prompted both of these rules.
+    result = evaluate(job("Marketing Data Analyst - Contractor"), profile)
+    assert not result.eligible
+    assert RejectionReason.NO_TRACK in result.reasons
+
+
+# ------------------------------------------------------------ region config
+
+
+def test_country_name_in_regions_is_rejected_loudly():
+    # Silently ignoring "United Kingdom" would filter out every UK role with no
+    # visible symptom.
+    with pytest.raises(ValueError, match="unknown region"):
+        Profile(regions=["us", "United Kingdom"])
+
+
+def test_valid_regions_accepted():
+    assert Profile(regions=["us", "tier2", "home", "tier3"]).regions == [
+        "us",
+        "tier2",
+        "home",
+        "tier3",
+    ]

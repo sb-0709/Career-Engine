@@ -22,6 +22,11 @@ profile:
     - us
     - tier2
     - home
+    - tier3
+
+  # Contract, temp, agency and part-time postings rarely sponsor a visa.
+  # Internships are exempt from this rule.
+  allow_contract: false
 
   # Postings older than this are deprioritised - new-grad reqs fill fast and
   # applying to a month-old posting is usually wasted effort.

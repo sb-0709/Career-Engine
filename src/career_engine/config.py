@@ -6,7 +6,7 @@ from datetime import date
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .models import Region, Source, Track
 
@@ -32,9 +32,12 @@ class Profile(BaseModel):
     regions: list[str] = Field(
         default_factory=lambda: [Region.US.value, Region.TIER2.value, Region.HOME.value]
     )
+
     # Postings older than this are deprioritised: new-grad reqs fill fast.
     stale_after_days: int = 21
     needs_sponsorship: bool = True
+    # Contract, temp and agency postings rarely sponsor a visa.
+    allow_contract: bool = False
     tracks: list[Track] = Field(
         default_factory=lambda: [
             Track.SWE,
@@ -45,6 +48,25 @@ class Profile(BaseModel):
             Track.INTERN,
         ]
     )
+
+    @field_validator("regions")
+    @classmethod
+    def _known_regions(cls, values: list[str]) -> list[str]:
+        """Fail loudly on an unknown region.
+
+        Silently ignoring a typo - or a country name like "United Kingdom" -
+        would quietly filter out every role in that region, which stays
+        invisible until you notice missing roles weeks later.
+        """
+        allowed = {r.value for r in Region}
+        unknown = [v for v in values if v not in allowed]
+        if unknown:
+            raise ValueError(
+                f"unknown region(s) {unknown} in config.yaml - use one of: "
+                f"{', '.join(sorted(allowed))}. Countries map to tiers: "
+                "UK/Canada/EU = tier2, India = home, Australia/Singapore/Japan = tier3."
+            )
+        return values
 
 
 class CompanyTarget(BaseModel):

@@ -76,6 +76,7 @@ company+title+location key collapses roles cross-posted to two boards.
 | clearance | security clearance, TS/SCI, polygraph |
 | degree | PhD in the title, or required in the body |
 | function | non-engineering roles that name a technology, e.g. "Recruiter, Applied AI" |
+| contract | contractor, fixed-term, part-time and freelance postings (internships exempt) |
 | term | internships for a term other than the one you can work |
 | graduation | a class year more than a year from yours |
 | location | regions switched off in your profile (see below) |
@@ -126,7 +127,7 @@ in the URL of any job link on their careers page.
 ## Tests
 
 ```bash
-pytest        # 78 tests, no network access required
+pytest        # 91 tests, no network access required
 ruff check .
 ```
 

@@ -152,6 +152,7 @@ class RejectionReason(str, Enum):
     LOCATION = "location"
     NO_TRACK = "no_track_match"
     DEGREE = "degree_mismatch"
+    CONTRACT = "contract_role"
 
 
 class Eligibility(BaseModel):
