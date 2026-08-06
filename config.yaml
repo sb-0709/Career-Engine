@@ -48,7 +48,7 @@ profile:
   # learn this", and `ce gaps` counts how many roles each wording fix unlocks.
   # `ce vocab` lists every name the engine can match. Add nothing you would not
   # defend under questioning.
-  known_skills: []
+  known_skills: [system design, distributed systems, data structures, algorithms, machine learning, deep learning, natural language processing, computer vision, reinforcement learning, large language models, Python, Java, C++, SQL, TensorFlow, PyTorch, scikit-learn, Keras, OpenCV, NumPy, Pandas, Matplotlib, Seaborn, Flask, Django, RESTful APIs, GraphQL, Docker, Kubernetes, AWS, GCP, Azure, CI/CD pipelines, Git, Agile methodologies, Scrum, unit testing, integration testing, code review, version control, SQL optimization, NoSQL databases (MongoDB), data modeling, statistical analysis, A/B testing, hypothesis testing, Model evaluation, data pipelines, agile]
 
   tracks:
     - swe      # SDE / SWE / backend / platform
