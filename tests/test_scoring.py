@@ -11,6 +11,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from career_engine.config import Profile
 from career_engine.enrich import is_supported
@@ -19,6 +20,7 @@ from career_engine.resume import Evidence, Resume, split_sections
 from career_engine.scoring import (
     MIN_SIGNAL,
     UNKNOWN_PRIOR,
+    Score,
     aggregate_gaps,
     confidence,
     coverage_for,
@@ -28,6 +30,7 @@ from career_engine.scoring import (
     score,
     shrunk_coverage,
     split_description,
+    split_missing,
 )
 from career_engine.skills import extract
 
@@ -280,6 +283,30 @@ def test_description_less_posting_ranks_between_good_and_bad_matches(tmp_path):
     assert bad.total < silent.total < good.total
 
 
+def test_resume_gaps_are_separated_from_real_gaps():
+    """A skill you have but never wrote down is a wording fix, not a gap."""
+    on_resume, to_learn = split_missing(["kubernetes", "rust"], known=["kubernetes"])
+    assert on_resume == ["kubernetes"]
+    assert to_learn == ["rust"]
+
+
+def test_declared_skills_are_canonicalised_and_typos_rejected():
+    declared = Profile(known_skills=["K8s", "kubernetes", " Golang "]).known_skills
+    assert declared == ["go", "kubernetes"]
+    with pytest.raises(ValidationError, match="unknown skill"):
+        Profile(known_skills=["kuberentes"])
+
+
+def test_aggregate_gaps_flags_the_cheap_fixes():
+    scores = [
+        Score(job_id="a", total=1, variant="ml", coverage=0.0, missing=["kubernetes", "rust"]),
+        Score(job_id="b", total=1, variant="ml", coverage=0.0, missing=["kubernetes"]),
+    ]
+    rows = aggregate_gaps(scores, known=["kubernetes"])
+    assert rows[0] == ("kubernetes", 2, "cloud", True)
+    assert rows[1][3] is False
+
+
 def test_recency_is_worth_points():
     fresh = recency_credit(date(2026, 1, 10), 21, today=date(2026, 1, 11))
     old = recency_credit(date(2025, 12, 1), 21, today=date(2026, 1, 11))
@@ -351,7 +378,7 @@ def test_gaps_are_counted_across_roles(tmp_path):
         score(_posting("Requirements\n- Go and Rust\n"), job_id="a", **common),
         score(_posting("Requirements\n- Go\n"), job_id="b", **common),
     ]
-    gaps = dict((skill, count) for skill, count, _ in aggregate_gaps(scores))
+    gaps = dict((skill, count) for skill, count, _, _ in aggregate_gaps(scores))
     assert gaps["go"] == 2
     assert gaps["rust"] == 1
 

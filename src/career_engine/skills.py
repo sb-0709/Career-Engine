@@ -163,6 +163,22 @@ def extract(text: str) -> set[str]:
     return {skill for skill, pattern in PATTERNS.items() if pattern.search(text)}
 
 
+def canonicalise(name: str) -> str:
+    """The canonical name for something a human typed, or "" if unrecognised.
+
+    Used for hand-written config: "K8s", "Golang" and "kubernetes " must all
+    resolve, but a phrase matching nothing has to be reported rather than
+    quietly accepted.
+    """
+    text = (name or "").strip()
+    if not text:
+        return ""
+    if text.lower() in ALL_SKILLS:
+        return text.lower()
+    matches = extract(text)
+    return sorted(matches)[0] if len(matches) == 1 else ""
+
+
 def find_evidence(text: str, skill: str, window: int = 120) -> str:
     """The fragment of text that named a skill, for the audit trail."""
     pattern = PATTERNS.get(skill)

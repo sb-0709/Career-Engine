@@ -14,6 +14,7 @@ prose, and writing.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from datetime import date
 
 from pydantic import BaseModel, Field
@@ -277,15 +278,37 @@ def score(
     )
 
 
-def aggregate_gaps(scores: list[Score], limit: int = 20) -> list[tuple[str, int, str]]:
+def split_missing(
+    missing: list[str], known: Iterable[str]
+) -> tuple[list[str], list[str]]:
+    """Separate "my resume does not say this" from "I cannot do this".
+
+    The scorer can only see the resume, so every gap looks the same to it. Given
+    what you have declared you actually know, the two become different problems
+    with different fixes: reword a bullet, or go and learn the thing.
+    """
+    have = set(known)
+    on_resume = [s for s in missing if s in have]
+    return on_resume, [s for s in missing if s not in have]
+
+
+def aggregate_gaps(
+    scores: list[Score], limit: int = 20, known: Iterable[str] = ()
+) -> list[tuple[str, int, str, bool]]:
     """Skills missing most often across scored roles, with their family.
 
     This turns "what should I learn next" into a counted question instead of a
-    guess: a skill blocking 40 otherwise-strong roles is worth a weekend.
+    guess: a skill blocking 40 otherwise-strong roles is worth a weekend. The
+    final flag marks the cheap ones - skills you already claim, so the fix is a
+    resume edit rather than a month of study.
     """
+    have = set(known)
     counts: dict[str, int] = {}
     for item in scores:
         for skill in item.missing:
             counts[skill] = counts.get(skill, 0) + 1
     ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]
-    return [(skill, count, skills_mod.FAMILY_OF.get(skill, "")) for skill, count in ranked]
+    return [
+        (skill, count, skills_mod.FAMILY_OF.get(skill, ""), skill in have)
+        for skill, count in ranked
+    ]

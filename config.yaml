@@ -43,6 +43,13 @@ profile:
     ml: resumes/Sanskriti_Bansal_Resume_ML.docx
     swe: resumes/Sanskriti_Bansal_Resume_SWE.docx
 
+  # Skills you can honestly claim in an interview but that your resume does not
+  # currently name. `ce show` then separates "reword a bullet" from "go and
+  # learn this", and `ce gaps` counts how many roles each wording fix unlocks.
+  # `ce vocab` lists every name the engine can match. Add nothing you would not
+  # defend under questioning.
+  known_skills: []
+
   tracks:
     - swe      # SDE / SWE / backend / platform
     - ai       # AI engineer / GenAI / LLM

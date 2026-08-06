@@ -9,6 +9,7 @@ import yaml
 from pydantic import BaseModel, Field, field_validator
 
 from .models import Region, Source, Track
+from .skills import ALL_SKILLS, canonicalise
 
 DEFAULT_CONFIG = Path("config.yaml")
 DEFAULT_COMPANIES = Path("companies.yaml")
@@ -38,6 +39,11 @@ class Profile(BaseModel):
     # Resume variants, keyed by the name used in `ce list --variant`. Each is
     # scored against every posting and the better-covering one is recommended.
     resumes: dict[str, Path] = Field(default_factory=dict)
+    # Skills you can honestly claim but that your resume does not currently
+    # name. Without this the engine cannot tell a resume gap (a ten-minute
+    # edit) from a real skills gap (a month of learning) - and the first is the
+    # cheapest way there is to raise your callback rate.
+    known_skills: list[str] = Field(default_factory=list)
     needs_sponsorship: bool = True
     # Contract, temp and agency postings rarely sponsor a visa.
     allow_contract: bool = False
@@ -70,6 +76,26 @@ class Profile(BaseModel):
                 "UK/Canada/EU = tier2, India = home, Australia/Singapore/Japan = tier3."
             )
         return values
+
+
+    @field_validator("known_skills")
+    @classmethod
+    def _known_vocabulary(cls, values: list[str]) -> list[str]:
+        """Map each declared skill to a canonical name, or say why it cannot.
+
+        A skill outside the vocabulary can never be matched against a posting,
+        so accepting it silently would promise coverage the engine cannot see.
+        """
+        resolved, unknown = [], []
+        for value in values:
+            canonical = canonicalise(value)
+            (resolved if canonical else unknown).append(canonical or value)
+        if unknown:
+            raise ValueError(
+                f"unknown skill(s) {unknown} in known_skills - `ce vocab` lists every "
+                f"name the engine can match ({len(ALL_SKILLS)} of them)."
+            )
+        return sorted(set(resolved))
 
 
 class CompanyTarget(BaseModel):

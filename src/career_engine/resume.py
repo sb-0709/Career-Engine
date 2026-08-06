@@ -71,7 +71,13 @@ def docx_text(path: Path) -> str:
         root = ET.fromstring(archive.read("word/document.xml"))
     lines = []
     for para in root.iter(f"{_W}p"):
-        text = "".join(node.text or "" for node in para.iter(f"{_W}t"))
+        # A tab is whitespace, not nothing: a right-aligned date column would
+        # otherwise weld itself to the preceding word ("Engineer2026").
+        text = "".join(
+            (" " if node.tag == f"{_W}tab" else (node.text or ""))
+            for node in para.iter()
+            if node.tag in (f"{_W}t", f"{_W}tab")
+        )
         if text.strip():
             lines.append(text.strip())
     return "\n".join(lines)

@@ -18,7 +18,8 @@ from .models import Track
 from .pipeline import ingest as run_ingest
 from .pipeline import reevaluate as run_reevaluate
 from .pipeline import rescore as run_rescore
-from .scoring import MIN_SIGNAL, aggregate_gaps, extract_requirements
+from .scoring import MIN_SIGNAL, aggregate_gaps, extract_requirements, split_missing
+from .skills import FAMILY_OF, TAXONOMY
 
 app = typer.Typer(add_completion=False, help="Personal job-search engine.")
 console = Console()
@@ -253,10 +254,32 @@ def show(
     missing_pref = json.loads(row["missing_preferred"])
     if matched:
         console.print(f"\n[green]covered ({len(matched)})[/green]: {', '.join(matched)}")
-    if missing:
-        console.print(f"[red]missing required ({len(missing)})[/red]: {', '.join(missing)}")
+    known = settings.profile.known_skills
+    on_resume, to_learn = split_missing(missing, known)
+    if on_resume:
+        console.print(
+            f"\n[yellow]add to your resume ({len(on_resume)})[/yellow]: "
+            f"{', '.join(on_resume)}"
+        )
+        console.print(
+            "[dim]you declared these in known_skills, so the resume - not you - is "
+            "what fails this posting. Cheapest fix there is.[/dim]"
+        )
+    if to_learn:
+        console.print(
+            f"[red]missing required ({len(to_learn)})[/red]: {', '.join(to_learn)}"
+        )
+        if not known:
+            console.print(
+                "[dim]known_skills is empty in config.yaml, so anything you know but "
+                "never wrote down is being counted against you here.[/dim]"
+            )
     if missing_pref:
-        console.print(f"[yellow]missing preferred[/yellow]: {', '.join(missing_pref)}")
+        pref_have, pref_learn = split_missing(missing_pref, known)
+        if pref_have:
+            console.print(f"[yellow]preferred, and you have it[/yellow]: {', '.join(pref_have)}")
+        if pref_learn:
+            console.print(f"[dim]missing preferred: {', '.join(pref_learn)}[/dim]")
 
     posting = db.row_to_posting(row)
     requirements = extract_requirements(posting)
@@ -283,13 +306,47 @@ def gaps(
         console.print("[yellow]Nothing scored yet. Run `ce score`.[/yellow]")
         raise typer.Exit(0)
 
+    known = settings.profile.known_skills
+    rows = aggregate_gaps(scores, limit, known)
     table = Table(title=f"Missing across {len(scores)} eligible roles", show_edge=False)
     table.add_column("skill")
     table.add_column("family", style="dim")
     table.add_column("roles blocked", justify="right")
-    for skill, count, family in aggregate_gaps(scores, limit):
-        table.add_row(skill, family, str(count))
+    table.add_column("fix")
+    for skill, count, family, on_resume in rows:
+        fix = (
+            "[yellow]add to resume[/yellow]" if on_resume else "[red]learn / skip[/red]"
+        )
+        table.add_row(skill, family, str(count), fix)
     console.print(table)
+    cheap = sum(count for _, count, _, flag in rows if flag)
+    if cheap:
+        console.print(
+            f"[yellow]{cheap} role-blocks are resume wording, not real gaps.[/yellow]"
+        )
+    if not known:
+        console.print(
+            "[dim]known_skills is empty in config.yaml, so every gap above is being "
+            "treated as something you cannot do. List what you actually know "
+            "(`ce vocab` shows the names) and this splits into 'reword the resume' "
+            "and 'go and learn it'.[/dim]"
+        )
+
+
+@app.command()
+def vocab(
+    family: str = typer.Option(None, "--family", help="language|ml|data|backend|..."),
+) -> None:
+    """Every skill name the engine can match, for filling in known_skills."""
+    table = Table(show_edge=False)
+    table.add_column("family", style="dim")
+    table.add_column("skills")
+    for name, members in sorted(TAXONOMY.items()):
+        if family and name != family:
+            continue
+        table.add_row(name, ", ".join(sorted(members)))
+    console.print(table)
+    console.print(f"[dim]{len(FAMILY_OF)} skills. Aliases work too: k8s, golang, ML, cpp.[/dim]")
 
 
 @app.command()
