@@ -263,3 +263,63 @@ def test_gemini_lists_only_models_that_can_generate(monkeypatch):
     monkeypatch.setattr(httpx, "get", lambda *a, **k: Response())
     monkeypatch.setenv("GEMINI_API_KEY", "x")
     assert build(LLMConfig(provider="gemini")).models() == ["gemini-flash-latest"]
+
+
+def test_a_truncated_answer_says_truncated_not_malformed():
+    """"expected JSON" points at the wrong problem; the fix is max_tokens."""
+    provider = Fake('{"summary": "the candidate has direct experience with')
+    with pytest.raises(LLMError, match="max_tokens"):
+        complete_json(provider, "s", "p")
+
+
+def test_an_unbalanced_object_is_also_read_as_truncation():
+    provider = Fake('{"a": {"b": 1}, "c": "unfinished')
+    with pytest.raises(LLMError, match="max_tokens"):
+        complete_json(provider, "s", "p")
+
+
+def test_gemini_reports_a_cut_off_response(monkeypatch):
+    import httpx
+
+    class Response:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {
+                "candidates": [
+                    {
+                        "finishReason": "MAX_TOKENS",
+                        "content": {"parts": [{"text": '{"summary": "half a'}]},
+                    }
+                ]
+            }
+
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: Response())
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    with pytest.raises(LLMError, match="cut off"):
+        build(LLMConfig(provider="gemini")).complete("s", "p")
+
+
+def test_gemini_does_not_pay_for_internal_reasoning(monkeypatch):
+    """The hard analysis is deterministic; thinking tokens only truncate the answer."""
+    import httpx
+
+    sent = {}
+
+    class Response:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            ok = {"finishReason": "STOP", "content": {"parts": [{"text": "{}"}]}}
+            return {"candidates": [ok]}
+
+    def capture(url, json=None, headers=None, timeout=None):
+        sent.update(json)
+        return Response()
+
+    monkeypatch.setattr(httpx, "post", capture)
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    build(LLMConfig(provider="gemini")).complete("s", "p")
+    assert sent["generationConfig"]["thinkingConfig"]["thinkingBudget"] == 0

@@ -89,7 +89,7 @@ llm:
   api_key_env: ""      # blank = GEMINI_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY
   base_url: ""         # only for OpenAI-compatible endpoints
   temperature: 0.3
-  max_tokens: 2048
+  max_tokens: 4096
 
 # Generated letters and messages land here, one folder per role. Gitignored.
 artifacts: artifacts

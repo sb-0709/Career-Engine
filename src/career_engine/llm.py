@@ -98,6 +98,18 @@ def _post(url: str, payload: dict, headers: dict) -> dict:
     return response.json()
 
 
+def _finish_message(reason: str) -> str:
+    if reason == "MAX_TOKENS":
+        return (
+            "the answer was cut off before it finished (finishReason=MAX_TOKENS). "
+            "Raise llm.max_tokens in config.yaml - 4096 is usually enough for a "
+            "tailoring pass."
+        )
+    if reason in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST"):
+        return f"the provider blocked the response (finishReason={reason})"
+    return f"no completion returned (finishReason={reason or 'unknown'})"
+
+
 class Gemini:
     """Google AI Studio. Free tier, no card, large context."""
 
@@ -131,16 +143,27 @@ class Gemini:
             "generationConfig": {
                 "temperature": self.config.temperature,
                 "maxOutputTokens": self.config.max_tokens,
+                # The 2.5-generation models spend part of the output budget on
+                # internal reasoning before writing anything, which silently
+                # truncates a long JSON answer. There is no reasoning worth
+                # paying for here: the hard analysis was done deterministically
+                # and handed over in the prompt.
+                "thinkingConfig": {"thinkingBudget": 0},
+                "responseMimeType": "application/json",
             },
         }
         data = _post(url, payload, {"x-goog-api-key": _api_key(self.config)})
-        try:
-            parts = data["candidates"][0]["content"]["parts"]
-        except (KeyError, IndexError) as exc:
-            # A blocked or truncated response has no parts at all; say which.
-            reason = (data.get("candidates") or [{}])[0].get("finishReason", "unknown")
-            raise LLMError(f"no completion returned (finishReason={reason})") from exc
-        return "".join(part.get("text", "") for part in parts).strip()
+        candidate = (data.get("candidates") or [{}])[0]
+        reason = candidate.get("finishReason", "")
+        parts = candidate.get("content", {}).get("parts")
+        if not parts:
+            raise LLMError(_finish_message(reason))
+        text = "".join(part.get("text", "") for part in parts).strip()
+        if reason == "MAX_TOKENS":
+            # Returning the fragment would fail later as "malformed JSON",
+            # which points at the wrong thing entirely.
+            raise LLMError(_finish_message(reason))
+        return text
 
 
 class Anthropic:
@@ -175,6 +198,8 @@ class Anthropic:
         blocks = [b.get("text", "") for b in data.get("content", []) if b.get("type") == "text"]
         if not blocks:
             raise LLMError("no completion returned")
+        if data.get("stop_reason") == "max_tokens":
+            raise LLMError(_finish_message("MAX_TOKENS"))
         return "".join(blocks).strip()
 
 
@@ -207,9 +232,12 @@ class OpenAI:
             {"Authorization": f"Bearer {_api_key(self.config)}"},
         )
         try:
-            return data["choices"][0]["message"]["content"].strip()
+            choice = data["choices"][0]
         except (KeyError, IndexError) as exc:
             raise LLMError("no completion returned") from exc
+        if choice.get("finish_reason") == "length":
+            raise LLMError(_finish_message("MAX_TOKENS"))
+        return (choice["message"]["content"] or "").strip()
 
 
 PROVIDERS: dict[str, type] = {
@@ -248,9 +276,18 @@ def complete_json(provider: Provider, system: str, prompt: str) -> dict:
         text = text.split("\n", 1)[-1]
         text = text.rsplit("```", 1)[0]
     start, end = text.find("{"), text.rfind("}")
+    if start != -1 and end == -1:
+        # An object that opens and never closes is a truncation, not a model
+        # that ignored the instruction - and the two need different fixes.
+        raise LLMError(_finish_message("MAX_TOKENS"))
     if start == -1 or end == -1:
         raise LLMError(f"expected JSON, got: {text[:200]}")
+    body = text[start : end + 1]
     try:
-        return json.loads(text[start : end + 1])
+        return json.loads(body)
     except json.JSONDecodeError as exc:
+        # A cut-off answer usually still contains a closing brace from a nested
+        # object, so unbalanced braces are the reliable tell.
+        if body.count("{") != body.count("}"):
+            raise LLMError(_finish_message("MAX_TOKENS")) from exc
         raise LLMError(f"malformed JSON from the model: {exc}") from exc

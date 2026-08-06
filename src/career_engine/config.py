@@ -129,7 +129,9 @@ class LLMConfig(BaseModel):
     # For OpenAI-compatible endpoints: Groq, OpenRouter, or a local server.
     base_url: str = ""
     temperature: float = 0.3
-    max_tokens: int = 2048
+    # A tailoring pass returns a JSON object with four bullet rewrites in it;
+    # 2048 truncates that often enough to be the wrong default.
+    max_tokens: int = 4096
 
     @field_validator("provider")
     @classmethod
