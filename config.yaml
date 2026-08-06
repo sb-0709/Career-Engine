@@ -35,6 +35,14 @@ profile:
   # F-1/OPT: reqs that explicitly refuse sponsorship are filtered out.
   needs_sponsorship: true
 
+  # Resume variants. Both are scored against every posting and `ce list` names
+  # the one that covers the role better, so you stop guessing which to attach.
+  # Paths are relative to this file. .docx (or .txt/.md) - not PDF: PDF text
+  # extraction reorders bullets often enough to distort the scoring.
+  resumes:
+    ml: resumes/Sanskriti_Bansal_Resume_ML.docx
+    swe: resumes/Sanskriti_Bansal_Resume_SWE.docx
+
   tracks:
     - swe      # SDE / SWE / backend / platform
     - ai       # AI engineer / GenAI / LLM

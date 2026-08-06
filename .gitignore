@@ -11,6 +11,8 @@ dist/
 venv/
 # Never commit credentials or generated application material.
 secrets/
+# Your resumes carry a phone number and address; keep them out of git.
+resumes/
 *.json.key
 service-account*.json
 .env

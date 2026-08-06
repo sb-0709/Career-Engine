@@ -35,6 +35,9 @@ class Profile(BaseModel):
 
     # Postings older than this are deprioritised: new-grad reqs fill fast.
     stale_after_days: int = 21
+    # Resume variants, keyed by the name used in `ce list --variant`. Each is
+    # scored against every posting and the better-covering one is recommended.
+    resumes: dict[str, Path] = Field(default_factory=dict)
     needs_sponsorship: bool = True
     # Contract, temp and agency postings rarely sponsor a visa.
     allow_contract: bool = False
@@ -93,6 +96,12 @@ class Settings(BaseModel):
         if config_path.exists():
             data = yaml.safe_load(config_path.read_text()) or {}
         profile = Profile(**(data.get("profile") or {}))
+        # Resume paths are written relative to the config file, so the repo can
+        # be checked out anywhere.
+        profile.resumes = {
+            variant: path if path.is_absolute() else (config_path.parent / path)
+            for variant, path in profile.resumes.items()
+        }
         companies: list[CompanyTarget] = []
         if companies_path.exists():
             raw = yaml.safe_load(companies_path.read_text()) or {}

@@ -8,12 +8,17 @@ from pathlib import Path
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from . import db
 from .config import DEFAULT_COMPANIES, DEFAULT_CONFIG, Settings
+from .enrich import enrich as run_enrich
 from .models import Track
 from .pipeline import ingest as run_ingest
+from .pipeline import reevaluate as run_reevaluate
+from .pipeline import rescore as run_rescore
+from .scoring import MIN_SIGNAL, aggregate_gaps, extract_requirements
 
 app = typer.Typer(add_completion=False, help="Personal job-search engine.")
 console = Console()
@@ -45,6 +50,13 @@ def ingest(
         f"[bold cyan]{report.eligible}[/bold cyan] eligible | "
         f"[dim]{report.rejected} filtered out[/dim]"
     )
+    if report.scored:
+        console.print(f"[dim]{report.scored} scored against your resumes[/dim]")
+    elif not settings.profile.resumes:
+        console.print(
+            "[yellow]No resumes configured - add profile.resumes to config.yaml "
+            "to rank these by fit.[/yellow]"
+        )
     if report.reasons:
         table = Table(title="Why postings were filtered out", show_edge=False)
         table.add_column("Reason")
@@ -62,20 +74,27 @@ def ingest(
 def list_jobs(
     track: str = typer.Option(None, "--track", help="swe|ai|ml|data|quant|intern"),
     region: str = typer.Option(None, "--region", help="us|tier2|home|tier3|other"),
+    sort: str = typer.Option("score", "--sort", help="score|region"),
+    min_score: int = typer.Option(0, "--min-score"),
     limit: int = typer.Option(40, "--limit"),
     config: Path = typer.Option(DEFAULT_CONFIG, "--config"),
     companies: Path = typer.Option(DEFAULT_COMPANIES, "--companies"),
 ) -> None:
-    """Show eligible postings, newest first."""
+    """Show eligible postings, best fit first."""
     settings = _settings(config, companies)
     selected = Track(track) if track else None
     with db.connect(settings.db_path) as conn:
-        rows = db.eligible_jobs(conn, selected)
+        rows = db.eligible_jobs(conn, selected, order=sort)
     if region:
         rows = [r for r in rows if r["region"] == region]
+    if min_score:
+        rows = [r for r in rows if (r["total"] or 0) >= min_score]
 
     table = Table(show_lines=False)
     table.add_column("id", style="dim", no_wrap=True)
+    table.add_column("fit", justify="right", no_wrap=True)
+    table.add_column("cv", justify="right", no_wrap=True)
+    table.add_column("use", no_wrap=True)
     table.add_column("company")
     table.add_column("title")
     table.add_column("location")
@@ -84,17 +103,193 @@ def list_jobs(
     table.add_column("tracks", style="cyan")
     for row in rows[:limit]:
         where = row["region"]
+        total = row["total"]
         table.add_row(
             row["job_id"][:8],
+            _fit(total),
+            _coverage(row["coverage"], row["signal"]),
+            row["variant"] or "-",
             row["company"],
-            row["title"][:60],
-            (row["location"] or "")[:28],
+            row["title"][:52],
+            (row["location"] or "")[:24],
             f"[green]{where}[/green]" if where == "us" else f"[yellow]{where}[/yellow]",
             row["posted_at"] or "-",
             ",".join(json.loads(row["tracks"])),
         )
     console.print(table)
     console.print(f"{len(rows)} eligible postings")
+
+
+def _coverage(coverage: float | None, signal: int | None) -> str:
+    """Coverage, flagged with a `?` when the posting stated too little to judge."""
+    if coverage is None:
+        return "-"
+    thin = "?" if (signal or 0) < MIN_SIGNAL else ""
+    return f"{coverage:.0%}{thin}"
+
+
+def _fit(total: int | None) -> str:
+    if total is None:
+        return "[dim]-[/dim]"
+    colour = "green" if total >= 60 else "yellow" if total >= 45 else "dim"
+    return f"[{colour}]{total}[/{colour}]"
+
+
+@app.command()
+def score(
+    config: Path = typer.Option(DEFAULT_CONFIG, "--config"),
+    companies: Path = typer.Option(DEFAULT_COMPANIES, "--companies"),
+) -> None:
+    """Re-score stored postings against your resumes, without refetching."""
+    settings = _settings(config, companies)
+    if not settings.profile.resumes:
+        console.print("[red]No resumes configured. Add to config.yaml:[/red]")
+        console.print(
+            "  profile:\n    resumes:\n      ml: Resume_ML.docx\n      swe: Resume_SWE.docx"
+        )
+        raise typer.Exit(1)
+    count, resumes = run_rescore(settings)
+    if not resumes:
+        missing = ", ".join(str(p) for p in settings.profile.resumes.values())
+        console.print(f"[red]None of the configured resumes exist: {missing}[/red]")
+        raise typer.Exit(1)
+
+    table = Table(title="Resumes loaded", show_edge=False)
+    table.add_column("variant")
+    table.add_column("skills", justify="right")
+    table.add_column("from employment", justify="right")
+    table.add_column("placeholders", justify="right")
+    for variant, resume in sorted(resumes.items()):
+        employment = sum(1 for e in resume.skills.values() if e >= 4)
+        holes = len(resume.placeholders)
+        table.add_row(
+            variant,
+            str(len(resume.skills)),
+            str(employment),
+            f"[red]{holes}[/red]" if holes else "0",
+        )
+    console.print(table)
+    console.print(f"{count} postings scored")
+    for variant, resume in sorted(resumes.items()):
+        if resume.placeholders:
+            # Rich would read the brackets as its own markup and swallow them.
+            holes = escape(", ".join(resume.placeholders))
+            console.print(f"[yellow]{variant}: unfilled placeholders {holes}[/yellow]")
+
+
+@app.command()
+def enrich(
+    limit: int = typer.Option(None, "--limit", help="stop after this many postings"),
+    config: Path = typer.Option(DEFAULT_CONFIG, "--config"),
+    companies: Path = typer.Option(DEFAULT_COMPANIES, "--companies"),
+    verbose: bool = typer.Option(False, "--verbose", "-v"),
+) -> None:
+    """Fetch real descriptions for postings that arrived without one, then re-gate.
+
+    The community lists carry no job description, which leaves those roles
+    unrankable. Their links point at real ATS boards, so the text can be
+    fetched from the same public endpoints the adapters already use.
+    """
+    logging.basicConfig(level=logging.INFO if verbose else logging.WARNING, format="%(message)s")
+    settings = _settings(config, companies)
+    attempted, filled = run_enrich(settings, limit)
+    if not attempted:
+        console.print("Nothing to enrich - every eligible posting already has a description.")
+        raise typer.Exit(0)
+    console.print(f"{filled} of {attempted} descriptions fetched")
+
+    report = run_reevaluate(settings)
+    console.print(
+        f"re-gated: [bold cyan]{report.eligible}[/bold cyan] eligible | "
+        f"[dim]{report.rejected} filtered out[/dim] | {report.scored} scored"
+    )
+
+
+@app.command()
+def show(
+    job_id: str,
+    config: Path = typer.Option(DEFAULT_CONFIG, "--config"),
+    companies: Path = typer.Option(DEFAULT_COMPANIES, "--companies"),
+) -> None:
+    """Full fit breakdown for one posting: score, resume to use, keyword gaps."""
+    settings = _settings(config, companies)
+    with db.connect(settings.db_path) as conn:
+        row = conn.execute(
+            """SELECT j.*, e.region, e.tracks, s.* FROM jobs j
+               LEFT JOIN eligibility e ON e.job_id = j.job_id
+               LEFT JOIN scores s ON s.job_id = j.job_id
+               WHERE j.job_id LIKE ?""",
+            (job_id + "%",),
+        ).fetchone()
+    if row is None:
+        console.print(f"[red]No posting matching {job_id}[/red]")
+        raise typer.Exit(1)
+
+    console.print(f"[bold]{row['company']} - {row['title']}[/bold]")
+    console.print(
+        f"{row['location'] or 'n/a'} | {row['region']} | posted {row['posted_at'] or '?'}"
+    )
+    console.print(row["apply_url"])
+    if row["total"] is None:
+        console.print("[yellow]Not scored. Run `ce score`.[/yellow]")
+        raise typer.Exit(0)
+
+    console.print(
+        f"\nfit [bold]{row['total']}[/bold]/100 | "
+        f"keyword coverage [bold]{row['coverage']:.0%}[/bold] of {row['signal']} required | "
+        f"send the [bold]{row['variant']}[/bold] resume"
+    )
+    if row["signal"] < MIN_SIGNAL:
+        console.print(
+            f"[yellow]Thin posting: only {row['signal']} requirements stated, so the "
+            "coverage figure is weak evidence and the score is discounted. "
+            "Open the link before trusting it.[/yellow]"
+        )
+    parts = json.loads(row["components"])
+    console.print("[dim]" + "  ".join(f"{k} {v}" for k, v in parts.items()) + "[/dim]")
+
+    matched = json.loads(row["matched"])
+    missing = json.loads(row["missing"])
+    missing_pref = json.loads(row["missing_preferred"])
+    if matched:
+        console.print(f"\n[green]covered ({len(matched)})[/green]: {', '.join(matched)}")
+    if missing:
+        console.print(f"[red]missing required ({len(missing)})[/red]: {', '.join(missing)}")
+    if missing_pref:
+        console.print(f"[yellow]missing preferred[/yellow]: {', '.join(missing_pref)}")
+
+    posting = db.row_to_posting(row)
+    requirements = extract_requirements(posting)
+    console.print(
+        f"\n[dim]{len(requirements.required)} required and "
+        f"{len(requirements.preferred)} preferred skills parsed from the posting[/dim]"
+    )
+
+
+@app.command()
+def gaps(
+    track: str = typer.Option(None, "--track", help="swe|ai|ml|data|quant|intern"),
+    limit: int = typer.Option(20, "--limit"),
+    config: Path = typer.Option(DEFAULT_CONFIG, "--config"),
+    companies: Path = typer.Option(DEFAULT_COMPANIES, "--companies"),
+) -> None:
+    """Skills your resume is missing most often, counted across eligible roles."""
+    settings = _settings(config, companies)
+    selected = Track(track) if track else None
+    with db.connect(settings.db_path) as conn:
+        wanted = {r["job_id"] for r in db.eligible_jobs(conn, selected)}
+        scores = [s for s in db.all_scores(conn) if s.job_id in wanted]
+    if not scores:
+        console.print("[yellow]Nothing scored yet. Run `ce score`.[/yellow]")
+        raise typer.Exit(0)
+
+    table = Table(title=f"Missing across {len(scores)} eligible roles", show_edge=False)
+    table.add_column("skill")
+    table.add_column("family", style="dim")
+    table.add_column("roles blocked", justify="right")
+    for skill, count, family in aggregate_gaps(scores, limit):
+        table.add_row(skill, family, str(count))
+    console.print(table)
 
 
 @app.command()

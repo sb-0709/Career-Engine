@@ -16,6 +16,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from .models import Eligibility, JobPosting, Region, Source, Track, Verdict
+from .scoring import Score
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -31,7 +32,10 @@ CREATE TABLE IF NOT EXISTS jobs (
     department      TEXT,
     fuzzy_key       TEXT,
     first_seen      TEXT NOT NULL,
-    last_seen       TEXT NOT NULL
+    last_seen       TEXT NOT NULL,
+    -- Set once the real description has been fetched for a posting that
+    -- arrived without one, so enrichment never repeats a request.
+    enriched_at     TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_fuzzy ON jobs(fuzzy_key);
 CREATE INDEX IF NOT EXISTS idx_jobs_company ON jobs(company);
@@ -46,6 +50,20 @@ CREATE TABLE IF NOT EXISTS eligibility (
     evaluated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_elig_verdict ON eligibility(verdict);
+
+CREATE TABLE IF NOT EXISTS scores (
+    job_id      TEXT PRIMARY KEY REFERENCES jobs(job_id) ON DELETE CASCADE,
+    total       INTEGER NOT NULL,
+    variant     TEXT NOT NULL,
+    coverage    REAL NOT NULL,
+    signal      INTEGER NOT NULL DEFAULT 0,
+    matched     TEXT NOT NULL,
+    missing     TEXT NOT NULL,
+    missing_preferred TEXT NOT NULL,
+    components  TEXT NOT NULL,
+    scored_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_scores_total ON scores(total DESC);
 
 CREATE TABLE IF NOT EXISTS runs (
     run_id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -71,9 +89,22 @@ def connect(path: Path) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+# Columns added after the first release. `CREATE TABLE IF NOT EXISTS` cannot add
+# them to a database that already exists, and rebuilding it would lose the
+# application history, so they are applied one by one.
+MIGRATIONS = (
+    ("jobs", "enriched_at", "TEXT"),
+    ("scores", "signal", "INTEGER NOT NULL DEFAULT 0"),
+)
+
+
 def init(path: Path) -> None:
     with connect(path) as conn:
         conn.executescript(SCHEMA)
+        for table, column, spec in MIGRATIONS:
+            existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+            if column not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {spec}")
 
 
 def upsert_jobs(conn: sqlite3.Connection, postings: Iterable[JobPosting]) -> tuple[int, int]:
@@ -148,6 +179,49 @@ def save_eligibility(conn: sqlite3.Connection, job_id: str, result: Eligibility)
     )
 
 
+def save_score(conn: sqlite3.Connection, result: Score) -> None:
+    conn.execute(
+        """INSERT INTO scores (job_id, total, variant, coverage, signal, matched, missing,
+                               missing_preferred, components, scored_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(job_id) DO UPDATE SET
+             total=excluded.total, variant=excluded.variant, coverage=excluded.coverage,
+             signal=excluded.signal, matched=excluded.matched, missing=excluded.missing,
+             missing_preferred=excluded.missing_preferred,
+             components=excluded.components, scored_at=excluded.scored_at""",
+        (
+            result.job_id,
+            result.total,
+            result.variant,
+            result.coverage,
+            result.signal,
+            json.dumps(result.matched),
+            json.dumps(result.missing),
+            json.dumps(result.missing_preferred),
+            json.dumps(result.components),
+            datetime.utcnow().isoformat(timespec="seconds"),
+        ),
+    )
+
+
+def row_to_score(row: sqlite3.Row) -> Score:
+    return Score(
+        job_id=row["job_id"],
+        total=row["total"],
+        variant=row["variant"],
+        coverage=row["coverage"],
+        signal=row["signal"],
+        matched=json.loads(row["matched"]),
+        missing=json.loads(row["missing"]),
+        missing_preferred=json.loads(row["missing_preferred"]),
+        components=json.loads(row["components"]),
+    )
+
+
+def all_scores(conn: sqlite3.Connection) -> list[Score]:
+    return [row_to_score(row) for row in conn.execute("SELECT * FROM scores")]
+
+
 def row_to_posting(row: sqlite3.Row) -> JobPosting:
     return JobPosting(
         company=row["company"],
@@ -162,15 +236,29 @@ def row_to_posting(row: sqlite3.Row) -> JobPosting:
     )
 
 
-def eligible_jobs(conn: sqlite3.Connection, track: Track | None = None) -> list[sqlite3.Row]:
-    """Eligible postings, US first then by sponsorship friction, newest first."""
-    sql = """SELECT j.*, e.tracks, e.region FROM jobs j
+def eligible_jobs(
+    conn: sqlite3.Connection, track: Track | None = None, order: str = "score"
+) -> list[sqlite3.Row]:
+    """Eligible postings, best first.
+
+    Default ordering is by fit score, because a list of 1,600 roles ordered by
+    date is barely more useful than no list. `order="region"` keeps the older
+    behaviour - US first, then by sponsorship friction, newest first - which is
+    what you want before anything has been scored.
+    """
+    sql = """SELECT j.*, e.tracks, e.region,
+                    s.total, s.variant, s.coverage, s.signal, s.missing
+             FROM jobs j
              JOIN eligibility e ON e.job_id = j.job_id
+             LEFT JOIN scores s ON s.job_id = j.job_id
              WHERE e.verdict = ?"""
     rows = conn.execute(sql, (Verdict.ELIGIBLE.value,)).fetchall()
     if track is not None:
         rows = [r for r in rows if track.value in json.loads(r["tracks"])]
-    # Two stable passes: newest first, then grouped by region rank.
+    # Two stable passes: newest first, then the requested primary ordering.
     rows.sort(key=lambda r: (r["posted_at"] or "", r["first_seen"]), reverse=True)
-    rows.sort(key=lambda r: Region(r["region"]).rank)
+    if order == "score":
+        rows.sort(key=lambda r: -(r["total"] or 0))
+    else:
+        rows.sort(key=lambda r: Region(r["region"]).rank)
     return rows

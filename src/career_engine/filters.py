@@ -227,7 +227,10 @@ REGION_PATTERNS: list[tuple[Region, re.Pattern[str]]] = [
             r"ireland|dublin|netherlands|amsterdam|germany|berlin|munich|france|paris|"
             r"switzerland|zurich|geneva|sweden|stockholm|denmark|copenhagen|aarhus|"
             r"norway|oslo|spain|madrid|barcelona|portugal|lisbon|poland|warsaw|krakow|"
-            r"italy|milan|rome|austria|vienna|belgium|brussels|finland|helsinki)\b",
+            r"italy|milan|rome|austria|vienna|belgium|brussels|finland|helsinki|"
+            r"romania|bucharest|cluj|czech\w*|prague|brno|hungary|budapest|greece|athens|"
+            r"bulgaria|sofia|croatia|zagreb|estonia|tallinn|lithuania|vilnius|latvia|riga|"
+            r"slovakia|bratislava|slovenia|ljubljana|luxembourg|malta|cyprus)\b",
             re.I,
         ),
     ),
@@ -243,10 +246,21 @@ REGION_PATTERNS: list[tuple[Region, re.Pattern[str]]] = [
 ]
 
 REMOTE = re.compile(r"\bremote\b", re.I)
+
+# A location too vague to classify on its own, so the description gets a vote.
+# Anything else - "Bucharest, Romania" - is specific and settles the question,
+# even when no pattern recognises the city: company boilerplate in the
+# description would otherwise drag every foreign req into the US bucket.
+VAGUE_LOCATION = re.compile(
+    r"^\s*$|\b(remote|hybrid|multiple|various|several|any|anywhere|global|worldwide|"
+    r"north\s+america|americas|emea|apac|europe|international|flexible|tbd|"
+    r"office|onsite|on-site|locations?)\b",
+    re.I,
+)
 US_HINT = re.compile(
     r"\b(united\s+states|u\.?s\.?a?\b|usa|new\s+york|nyc|san\s+francisco|seattle|austin|boston|"
     r"chicago|los\s+angeles|mountain\s+view|sunnyvale|bellevue|redmond|menlo\s+park|palo\s+alto|"
-    r"cambridge,?\s*ma|washington|denver|atlanta|dallas|houston|remote)\b",
+    r"cambridge,?\s*ma|washington|denver|atlanta|dallas|houston)\b",
     re.I,
 )
 
@@ -289,12 +303,19 @@ def classify_region(posting: JobPosting, text: str = "") -> Region:
     for region, pattern in REGION_PATTERNS:
         if pattern.search(location):
             return region
-    head = text[:1500]
-    if US_HINT.search(head) or REMOTE.search(location):
+    if REMOTE.search(location):
+        # A bare "Remote" with no country: US is the overwhelming default, but a
+        # "Remote - Canada" was already caught by the patterns above.
         return Region.US
+    if not VAGUE_LOCATION.search(location):
+        # Specific but unrecognised: somewhere we have no pattern for.
+        return Region.OTHER
+    head = text[:1500]
     for region, pattern in REGION_PATTERNS:
         if pattern.search(head):
             return region
+    if US_HINT.search(head):
+        return Region.US
     return Region.OTHER
 
 

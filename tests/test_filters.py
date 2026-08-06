@@ -228,6 +228,20 @@ def test_vague_location_falls_back_to_the_description():
     assert classify_region(posting, posting.description) is Region.US
 
 
+def test_specific_foreign_location_is_not_overridden_by_us_boilerplate():
+    # Stripe's Bucharest req: every Stripe description opens with US company
+    # blurb, which used to drag specific foreign locations into the US bucket.
+    body = "About Stripe. Millions of companies in the United States use Stripe."
+    assert classify_region(job("Engineer", body, location="Bucharest, Romania")) is Region.TIER2
+    assert classify_region(job("Engineer", body, location="Nairobi, Kenya")) is Region.OTHER
+
+
+def test_remote_in_a_named_country_is_not_treated_as_us():
+    assert classify_region(job("Engineer", location="Remote - Canada")) is Region.TIER2
+    assert classify_region(job("Engineer", location="Remote, US")) is Region.US
+    assert classify_region(job("Engineer", location="Remote")) is Region.US
+
+
 def test_uk_role_is_eligible_but_ranked_below_us(profile):
     result = evaluate(job("Graduate Software Engineer", "Join us.", location="London, UK"), profile)
     assert result.eligible, result.reasons
