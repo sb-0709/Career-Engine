@@ -30,8 +30,13 @@ class LLMError(RuntimeError):
 
 class Provider(Protocol):
     name: str
+    model: str
 
     def complete(self, system: str, prompt: str) -> str: ...
+
+    def models(self) -> list[str]:
+        """Model ids this key can actually use, asked of the provider."""
+        ...
 
 
 def _from_dotenv(variable: str) -> str:
@@ -62,6 +67,16 @@ def _api_key(config: LLMConfig) -> str:
     return key
 
 
+def _get(url: str, headers: dict) -> dict:
+    try:
+        response = httpx.get(url, headers=headers, timeout=TIMEOUT)
+    except httpx.HTTPError as exc:
+        raise LLMError(f"could not reach the provider: {exc}") from exc
+    if response.status_code >= 400:
+        raise LLMError(f"{response.status_code} from the provider: {response.text[:300]}")
+    return response.json()
+
+
 def _post(url: str, payload: dict, headers: dict) -> dict:
     try:
         response = httpx.post(url, json=payload, headers=headers, timeout=TIMEOUT)
@@ -69,6 +84,15 @@ def _post(url: str, payload: dict, headers: dict) -> dict:
         raise LLMError(f"could not reach the model: {exc}") from exc
     if response.status_code == 429:
         raise LLMError("rate limited by the provider - wait a minute and retry")
+    if response.status_code == 404:
+        # Model names churn, and which ones a key can see depends on when the
+        # key was created. Guessing a replacement here would only move the
+        # error, so point at the command that asks the provider directly.
+        raise LLMError(
+            "the provider does not have that model (404). Run `ce models` to list the "
+            "ones your key can actually use, then set llm.model in config.yaml.\n"
+            f"{response.text[:300]}"
+        )
     if response.status_code >= 400:
         raise LLMError(f"{response.status_code} from the provider: {response.text[:400]}")
     return response.json()
@@ -81,7 +105,20 @@ class Gemini:
 
     def __init__(self, config: LLMConfig) -> None:
         self.config = config
-        self.model = config.model or "gemini-2.5-flash"
+        # A floating alias rather than a pinned version: Google retires dated
+        # model ids, and which ones a key can see depends on when it was made.
+        self.model = config.model or "gemini-flash-latest"
+
+    def models(self) -> list[str]:
+        response = _get(
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            {"x-goog-api-key": _api_key(self.config)},
+        )
+        return sorted(
+            entry["name"].removeprefix("models/")
+            for entry in response.get("models", [])
+            if "generateContent" in entry.get("supportedGenerationMethods", [])
+        )
 
     def complete(self, system: str, prompt: str) -> str:
         url = (
@@ -113,6 +150,13 @@ class Anthropic:
         self.config = config
         self.model = config.model or "claude-sonnet-4-20250514"
 
+    def models(self) -> list[str]:
+        data = _get(
+            "https://api.anthropic.com/v1/models?limit=100",
+            {"x-api-key": _api_key(self.config), "anthropic-version": "2023-06-01"},
+        )
+        return sorted(entry["id"] for entry in data.get("data", []))
+
     def complete(self, system: str, prompt: str) -> str:
         data = _post(
             "https://api.anthropic.com/v1/messages",
@@ -140,6 +184,13 @@ class OpenAI:
     def __init__(self, config: LLMConfig) -> None:
         self.config = config
         self.model = config.model or "gpt-4o-mini"
+
+    def models(self) -> list[str]:
+        data = _get(
+            f"{self.config.base_url or 'https://api.openai.com/v1'}/models",
+            {"Authorization": f"Bearer {_api_key(self.config)}"},
+        )
+        return sorted(entry["id"] for entry in data.get("data", []))
 
     def complete(self, system: str, prompt: str) -> str:
         data = _post(

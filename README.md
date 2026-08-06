@@ -36,6 +36,7 @@ ce show 3f9a2b41   # per-job coverage, which resume to send, what is missing
 ce gaps            # which missing skill blocks the most roles
 ce sync            # two-way sync with your Google Sheet
 ce todo            # follow-ups that are due, and what is in flight
+ce models          # model ids your LLM key can actually use
 ce tailor 3f9a2b41 # how to re-cut your resume for one posting
 ce write 3f9a2b41 --kind cover      # cover letter, saved as a draft
 ce write 3f9a2b41 --kind recruiter  # cold email to a recruiter
@@ -230,7 +231,7 @@ local server via `llm.base_url`. Keys come from the environment or a gitignored
 ## Tests
 
 ```bash
-python -m pytest   # 186 tests, no network access required
+python -m pytest   # 189 tests, no network access required
 ruff check .
 ```
 

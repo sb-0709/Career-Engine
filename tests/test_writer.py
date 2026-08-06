@@ -220,3 +220,46 @@ def test_artifacts_are_filed_per_company(tmp_path, job):
     path = writer.artifact_path(settings, job, "cover")
     assert path.parent.name.startswith("acme-software-engineer")
     assert path.name.startswith("cover-")
+
+
+def test_the_gemini_default_is_a_floating_alias():
+    """Dated model ids get retired; an alias does not."""
+    assert "latest" in build(LLMConfig(provider="gemini")).model
+
+
+def test_a_404_points_at_the_command_that_lists_models(monkeypatch):
+    import httpx
+
+    from career_engine import llm
+
+    class Response:
+        status_code = 404
+        text = '{"error": {"message": "model not found"}}'
+
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: Response())
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    with pytest.raises(llm.LLMError, match="ce models"):
+        build(LLMConfig(provider="gemini")).complete("s", "p")
+
+
+def test_gemini_lists_only_models_that_can_generate(monkeypatch):
+    import httpx
+
+
+    class Response:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {
+                "models": [
+                    {"name": "models/gemini-flash-latest",
+                     "supportedGenerationMethods": ["generateContent"]},
+                    {"name": "models/text-embedding-004",
+                     "supportedGenerationMethods": ["embedContent"]},
+                ]
+            }
+
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: Response())
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    assert build(LLMConfig(provider="gemini")).models() == ["gemini-flash-latest"]

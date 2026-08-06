@@ -501,6 +501,39 @@ def todo(
     console.print(table)
 
 
+@app.command()
+def models(
+    config: Path = typer.Option(DEFAULT_CONFIG, "--config"),
+    companies: Path = typer.Option(DEFAULT_COMPANIES, "--companies"),
+) -> None:
+    """Model ids your key can actually use, asked of the provider itself.
+
+    Which models a key can see depends on the provider and on when the key was
+    created, so this asks rather than assumes.
+    """
+    from .llm import build as build_provider
+
+    settings = _settings(config, companies)
+    provider = build_provider(settings.llm)
+    try:
+        available = provider.models()
+    except LLMError as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]")
+        raise typer.Exit(1) from exc
+
+    console.print(
+        f"[bold]{provider.name}[/bold] - currently using [cyan]{provider.model}[/cyan]"
+    )
+    for name in available:
+        marker = "[green]*[/green]" if name == provider.model else " "
+        console.print(f" {marker} {name}")
+    if provider.model not in available:
+        console.print(
+            f"\n[yellow]{provider.model} is not in that list - set llm.model in "
+            "config.yaml to one that is.[/yellow]"
+        )
+
+
 def _writing_context(settings: Settings, job_id: str, variant: str = ""):
     """The job, the right resume, its score, and a configured provider."""
     from .llm import build as build_provider

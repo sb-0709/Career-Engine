@@ -82,7 +82,10 @@ sheets:
 #   openai    - also covers Groq / OpenRouter / a local server, via base_url
 llm:
   provider: gemini
-  model: ""            # blank = that provider's default (gemini-2.5-flash)
+  # Blank = that provider's default. For Gemini that is gemini-flash-latest,
+  # a floating alias: dated ids get retired, and which ones a key can see
+  # depends on when the key was created. `ce models` asks your key directly.
+  model: ""
   api_key_env: ""      # blank = GEMINI_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY
   base_url: ""         # only for OpenAI-compatible endpoints
   temperature: 0.3
