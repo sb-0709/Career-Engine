@@ -415,3 +415,10 @@ def test_known_boards_can_be_enriched(url):
 def test_unknown_boards_are_left_alone(url):
     """Better an honest empty description than a scraped guess."""
     assert not is_supported(url)
+
+
+def test_single_letter_language_at_a_line_end():
+    # "R" as the last item of a skills row: the pattern is anchored, so the
+    # anchor has to mean end-of-line, not end-of-document.
+    text = "Languages: Python, Kotlin, R\nML / AI: PyTorch"
+    assert "r" in extract(text)

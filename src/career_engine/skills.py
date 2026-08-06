@@ -144,7 +144,10 @@ TAXONOMY: dict[str, dict[str, str]] = {
 
 # canonical skill -> compiled pattern
 PATTERNS: dict[str, re.Pattern[str]] = {
-    skill: re.compile(pattern, re.I)
+    # MULTILINE so a pattern anchored with `$` (the single-letter languages,
+    # which need one) matches at a line end, not only at the end of the
+    # document. "Kotlin, R" as the last item of a skills row is the case.
+    skill: re.compile(pattern, re.I | re.M)
     for family in TAXONOMY.values()
     for skill, pattern in family.items()
 }
