@@ -96,6 +96,7 @@ def connect(path: Path) -> Iterator[sqlite3.Connection]:
 MIGRATIONS = (
     ("jobs", "enriched_at", "TEXT"),
     ("scores", "signal", "INTEGER NOT NULL DEFAULT 0"),
+    ("jobs", "pruned", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 
@@ -129,10 +130,19 @@ def upsert_jobs(conn: sqlite3.Connection, postings: Iterable[JobPosting]) -> tup
     for posting in postings:
         seen += 1
         existing = conn.execute(
-            "SELECT job_id FROM jobs WHERE job_id = ?", (posting.job_id,)
+            "SELECT job_id, description, pruned FROM jobs WHERE job_id = ?", (posting.job_id,)
         ).fetchone()
         if existing:
             conn.execute("UPDATE jobs SET last_seen = ? WHERE job_id = ?", (now, posting.job_id))
+            # A row whose description was pruned keeps it pruned - otherwise
+            # every ingest would undo the pruning for the thousands of rejected
+            # roles that are still open. `ce prune --reset` clears the flag,
+            # and then this restores the text on the next ingest.
+            if posting.description and not existing["description"] and not existing["pruned"]:
+                conn.execute(
+                    "UPDATE jobs SET description = ? WHERE job_id = ?",
+                    (posting.description, posting.job_id),
+                )
             continue
         twin = known_fuzzy.get(posting.fuzzy_key)
         if twin:

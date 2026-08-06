@@ -661,6 +661,7 @@ def write(
 def daily(
     no_enrich: bool = typer.Option(False, "--no-enrich"),
     no_sync: bool = typer.Option(False, "--no-sync"),
+    no_prune: bool = typer.Option(False, "--no-prune", help="Keep rejected descriptions"),
     config: Path = typer.Option(DEFAULT_CONFIG, "--config"),
     companies: Path = typer.Option(DEFAULT_COMPANIES, "--companies"),
     verbose: bool = typer.Option(False, "--verbose", "-v"),
@@ -672,13 +673,50 @@ def daily(
     """
     logging.basicConfig(level=logging.INFO if verbose else logging.WARNING, format="%(message)s")
     settings = _settings(config, companies)
-    digest = daily_mod.run(settings, enrich=not no_enrich, sync=not no_sync)
+    digest = daily_mod.run(
+        settings, enrich=not no_enrich, sync=not no_sync, prune_after=not no_prune
+    )
     path = daily_mod.save(settings, digest)
     console.print(daily_mod.render(digest))
     console.print(f"[dim]saved to {path}[/dim]")
     if digest.errors:
         # A non-zero exit is what makes a scheduled run visible as failed.
         raise typer.Exit(1)
+
+
+@app.command()
+def prune(
+    reset: bool = typer.Option(
+        False, "--reset", help="Un-prune, so the next ingest refetches descriptions"
+    ),
+    config: Path = typer.Option(DEFAULT_CONFIG, "--config"),
+    companies: Path = typer.Option(DEFAULT_COMPANIES, "--companies"),
+) -> None:
+    """Discard the descriptions of rejected postings and shrink the database.
+
+    The roles you have applied to are not what fills the file: on a real run,
+    82 of 87MB of description text belonged to postings the gate rejected, and
+    only 5MB to roles you can see. Rejected rows keep their verdict and the
+    sentence that caused it, so `ce why` still works - only the body goes.
+
+    Use `--reset` after loosening a filter, so the next `ce ingest` fetches
+    those descriptions again and re-gates them properly.
+    """
+    settings = _settings(config, companies)
+    if reset:
+        with db.connect(settings.db_path) as conn:
+            count = conn.execute("UPDATE jobs SET pruned = 0 WHERE pruned = 1").rowcount
+        console.print(f"{count} postings un-pruned - run `ce ingest` to refetch them.")
+        return
+
+    report = daily_mod.prune(settings)
+    console.print(
+        f"{report.postings} rejected postings cleared, "
+        f"{report.freed / 1e6:.0f}MB of text discarded."
+    )
+    console.print(
+        f"database {report.before / 1e6:.0f}MB -> [green]{report.after / 1e6:.0f}MB[/green]"
+    )
 
 
 @app.command()

@@ -42,6 +42,12 @@ def _evaluate_all(
     thousand rows is milliseconds.
     """
     for row in conn.execute("SELECT * FROM jobs"):
+        if row["pruned"]:
+            # Its description was discarded to reclaim space, so re-gating it
+            # would judge an empty page and quietly promote it to eligible.
+            # The stored verdict stands.
+            report.rejected += 1
+            continue
         posting = db.row_to_posting(row)
         result = evaluate(posting, settings.profile)
         db.save_eligibility(conn, row["job_id"], result)

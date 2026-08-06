@@ -46,6 +46,7 @@ ce write 3f9a2b41 --kind referral --contact Priya
 ce serve           # the local web app: browse, draft, and track in a browser
 ce daily           # the unattended run: ingest, enrich, score, sync, digest
 ce pull            # take the database the scheduled GitHub run produced
+ce prune           # discard rejected descriptions and shrink the database
 ```
 
 A representative run over the 37 boards in `companies.yaml`:
@@ -243,11 +244,39 @@ repository secrets:
 | `SPREADSHEET_URL` | your sheet's URL |
 
 The database is state and a runner is disposable, so it lives on an orphan
-`data` branch, gzipped - **not tidiness**: at 109MB raw it is past GitHub's
-100MB hard limit and the push is rejected outright, while the same file
-compresses to about 19MB because it is mostly job-description text. The branch
-is force-pushed as a single commit, since the history of a binary that size
-would grow every clone forever.
+`data` branch, gzipped - **not tidiness**: raw, it had grown past GitHub's
+100MB hard limit, and such a push is rejected outright. The branch is
+force-pushed as a single commit, since the history of a binary that size would
+grow every clone forever.
+
+### Pruning
+
+The obvious thing to delete is roles you have already applied to. It is the
+wrong thing: they are a handful of rows, and deleting one loses the dedup key
+that stops the same role being re-reported as new tomorrow.
+
+Measuring where 109MB actually went settled it:
+
+| | postings | description text |
+| --- | ---: | ---: |
+| eligible - everything you can see | 1,671 | 5MB |
+| rejected - never opened again | 16,381 | **82MB** |
+
+So `ce prune` discards the description of every *rejected* posting and runs a
+`VACUUM`. Live: **113MB -> 21MB**, 5MB gzipped, with all 1,671 eligible roles
+and their scores untouched. `ce daily` does it automatically at the end of a
+run, after the digest and the sheet have taken what they need.
+
+The rejected row itself stays, with its verdict and the sentence that caused
+it, so `ce why` still explains the rejection and the posting is not reported as
+new next week. Two consequences that needed handling:
+
+- A blank description satisfies every rule, so a pruned row would be **promoted
+  to eligible** by the next re-gate. Pruned rows are therefore skipped and keep
+  their stored verdict.
+- An ingest would otherwise refill the text the next morning, since most
+  rejected roles are still open. It refuses to. If you loosen a filter and want
+  those postings judged again, `ce prune --reset` then `ce ingest`.
 
 `ce pull` brings that database down to your laptop. It refuses if you have
 applications the runner has never seen - your application history is the one
@@ -301,7 +330,7 @@ local server via `llm.base_url`. Keys come from the environment or a gitignored
 ## Tests
 
 ```bash
-python -m pytest   # 228 tests, no network access required
+python -m pytest   # 237 tests, no network access required
 ruff check .
 ```
 

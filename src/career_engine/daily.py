@@ -55,6 +55,9 @@ class Digest(BaseModel):
     enriched: int = 0
     scored: int = 0
     synced: int = 0
+    # Bytes of rejected-posting text discarded to keep the file under the push
+    # limit the scheduled run has to live inside.
+    pruned: int = 0
     new_roles: list[Listing] = Field(default_factory=list)
     closed: list[Listing] = Field(default_factory=list)
     follow_ups: list[str] = Field(default_factory=list)
@@ -179,6 +182,10 @@ def render(digest: Digest) -> str:
         out.append(f"{digest.enriched} descriptions fetched.")
     if digest.synced:
         out.append(f"{digest.synced} rows written to the sheet.")
+    # Only worth a line the first time; after that a day's rejections are a
+    # rounding error and the digest should not fill up with 0MB.
+    if digest.pruned >= 1_000_000:
+        out.append(f"{digest.pruned // 1_000_000}MB of rejected-posting text discarded.")
 
     if digest.new_roles:
         out += ["", "## New since the last run", "", "| fit | company | role | where | resume |",
@@ -221,7 +228,9 @@ def save(settings: Settings, digest: Digest) -> Path:
     return path
 
 
-def run(settings: Settings, enrich: bool = True, sync: bool = True) -> Digest:
+def run(
+    settings: Settings, enrich: bool = True, sync: bool = True, prune_after: bool = True
+) -> Digest:
     """Ingest, enrich, score, sync. Returns the digest; never raises for a
     partial failure.
 
@@ -255,8 +264,64 @@ def run(settings: Settings, enrich: bool = True, sync: bool = True) -> Digest:
             errors.append(f"sheet sync failed: {exc}")
 
     digest = build_digest(settings, report, enriched=enriched, synced=synced)
+
+    # Last, so the digest is built while the descriptions are still there and
+    # the sheet already has what it needs from them.
+    if prune_after:
+        try:
+            digest.pruned = prune(settings).freed
+        except Exception as exc:
+            errors.append(f"prune failed: {exc}")
+
     digest.errors = errors
     return digest
+
+
+class PruneReport(BaseModel):
+    postings: int = 0
+    freed: int = 0
+    before: int = 0
+    after: int = 0
+
+
+def prune(settings: Settings, vacuum: bool = True) -> PruneReport:
+    """Discard the descriptions of rejected postings and reclaim the space.
+
+    Measured on a real database: of 87MB of description text, 82MB belonged to
+    postings the gate had already rejected and 5MB to the roles you can
+    actually see. So the thing worth deleting is not the roles you have applied
+    to - deleting those would reclaim nothing and lose the dedup key that stops
+    the same role reappearing tomorrow - it is the 16,000 you will never open.
+
+    The row itself stays, with its verdict and the sentence that caused it, so
+    `ce why` still explains the rejection and the posting is not re-reported as
+    new next week. Only the description body goes.
+    """
+    report = PruneReport()
+    path = Path(settings.db_path)
+    # A database from before this feature has no `pruned` column; init is
+    # additive and adds it rather than failing on the first query.
+    db.init(path)
+    report.before = path.stat().st_size if path.exists() else 0
+    with db.connect(path) as conn:
+        row = conn.execute(
+            """SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(j.description)), 0) AS bytes
+               FROM jobs j JOIN eligibility e ON e.job_id = j.job_id
+               WHERE e.verdict != 'eligible' AND j.pruned = 0 AND j.description != ''"""
+        ).fetchone()
+        report.postings, report.freed = row["n"], row["bytes"]
+        conn.execute(
+            """UPDATE jobs SET description = '', pruned = 1
+               WHERE job_id IN (SELECT job_id FROM eligibility WHERE verdict != 'eligible')"""
+        )
+    if vacuum:
+        # SQLite keeps freed pages for reuse, so the file does not shrink until
+        # it is rewritten - and the file size is what the 100MB push limit sees.
+        connection = sqlite3.connect(path)
+        connection.execute("VACUUM")
+        connection.close()
+    report.after = path.stat().st_size if path.exists() else 0
+    return report
 
 
 def pull(settings: Settings, branch: str = "data") -> Path:

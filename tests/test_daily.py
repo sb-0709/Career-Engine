@@ -237,6 +237,110 @@ def test_a_pull_keeps_the_old_database(settings, monkeypatch, tmp_path):
     assert Path(settings.db_path).read_bytes() == b"new database contents"
 
 
+def reject(settings: Settings, job: JobPosting) -> None:
+    with db.connect(settings.db_path) as conn:
+        db.upsert_jobs(conn, [job])
+        db.save_eligibility(
+            conn, job.job_id, Eligibility(verdict=Verdict.REJECTED, region=Region.US)
+        )
+
+
+def description_of(settings: Settings, job_id: str) -> str:
+    with db.connect(settings.db_path) as conn:
+        return conn.execute(
+            "SELECT description FROM jobs WHERE job_id = ?", (job_id,)
+        ).fetchone()["description"]
+
+
+def test_pruning_discards_a_rejected_description(settings):
+    job = make_job("Oracle", "Senior Staff Engineer")
+    reject(settings, job)
+    report = daily.prune(settings)
+    assert report.postings == 1
+    assert description_of(settings, job.job_id) == ""
+
+
+def test_pruning_keeps_the_row_and_its_verdict(settings):
+    """`ce why` must still explain the rejection; only the body is disposable."""
+    job = make_job("Oracle", "Senior Staff Engineer")
+    reject(settings, job)
+    daily.prune(settings)
+    with db.connect(settings.db_path) as conn:
+        row = conn.execute(
+            "SELECT verdict FROM eligibility WHERE job_id = ?", (job.job_id,)
+        ).fetchone()
+    assert row["verdict"] == "rejected"
+
+
+def test_pruning_never_touches_a_role_you_can_see(settings):
+    job = make_job("Cohere")
+    store_job(settings, job)
+    daily.prune(settings)
+    assert description_of(settings, job.job_id) == job.description
+
+
+def test_a_pruned_posting_is_not_re_gated_into_eligibility(settings):
+    """An empty description passes every rule, which would be a false positive."""
+    job = make_job("Oracle", "Senior Staff Engineer")
+    reject(settings, job)
+    daily.prune(settings)
+
+    from career_engine import pipeline
+
+    pipeline.reevaluate(settings)
+    with db.connect(settings.db_path) as conn:
+        row = conn.execute(
+            "SELECT verdict FROM eligibility WHERE job_id = ?", (job.job_id,)
+        ).fetchone()
+    assert row["verdict"] == "rejected"
+
+
+def test_an_ingest_does_not_undo_the_pruning(settings):
+    """Otherwise every morning restores the 82MB the prune just reclaimed."""
+    job = make_job("Oracle", "Senior Staff Engineer")
+    reject(settings, job)
+    daily.prune(settings)
+    with db.connect(settings.db_path) as conn:
+        db.upsert_jobs(conn, [job])
+    assert description_of(settings, job.job_id) == ""
+
+
+def test_reset_lets_the_next_ingest_restore_the_text(settings):
+    job = make_job("Oracle", "Senior Staff Engineer")
+    reject(settings, job)
+    daily.prune(settings)
+    with db.connect(settings.db_path) as conn:
+        conn.execute("UPDATE jobs SET pruned = 0")
+    with db.connect(settings.db_path) as conn:
+        db.upsert_jobs(conn, [job])
+    assert description_of(settings, job.job_id) == job.description
+
+
+def test_pruning_twice_reports_nothing_the_second_time(settings):
+    reject(settings, make_job("Oracle", "Senior Staff Engineer"))
+    daily.prune(settings)
+    assert daily.prune(settings).postings == 0
+
+
+def test_the_daily_run_prunes_after_building_the_digest(settings, monkeypatch):
+    job = make_job("Oracle", "Senior Staff Engineer")
+    reject(settings, job)
+    monkeypatch.setattr(daily.pipeline, "ingest", lambda s: RunReport(fetched=1))
+    monkeypatch.setattr(daily.enrich_mod, "enrich", lambda s: (0, 0))
+    digest = daily.run(settings, sync=False)
+    assert digest.pruned > 0
+    assert description_of(settings, job.job_id) == ""
+
+
+def test_pruning_can_be_turned_off(settings, monkeypatch):
+    job = make_job("Oracle", "Senior Staff Engineer")
+    reject(settings, job)
+    monkeypatch.setattr(daily.pipeline, "ingest", lambda s: RunReport(fetched=1))
+    monkeypatch.setattr(daily.enrich_mod, "enrich", lambda s: (0, 0))
+    daily.run(settings, sync=False, prune_after=False)
+    assert description_of(settings, job.job_id) == job.description
+
+
 def test_the_sheet_url_can_come_from_the_environment(tmp_path, monkeypatch):
     """The runner has no config file of its own."""
     monkeypatch.setenv("CE_SPREADSHEET", "https://docs.google.com/spreadsheets/d/xyz")
