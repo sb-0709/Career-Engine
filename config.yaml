@@ -58,4 +58,20 @@ profile:
     - quant    # quant developer / researcher
     - intern   # Fall 2026 co-op and internships
 
+
+# Google Sheets tracker. `ce sync` reads the columns you own (status, dates,
+# contact, notes) back into the database first, then republishes the ranked
+# list - so editing on your phone and re-running the engine never collide.
+sheets:
+  # Path to the service-account JSON key. Keep it OUTSIDE this repo: the file
+  # is a password to a Google account.
+  credentials: ""      # e.g. ~/.config/career-engine/service-account.json
+  # The sheet's URL, or just the long id from the middle of it. Share the sheet
+  # with the service account's client_email as an Editor first, or the sync
+  # fails with a permission error.
+  spreadsheet: ""
+  # Rows to publish. Jobs you have already touched are always kept, however
+  # far down the ranking they have since fallen.
+  limit: 300
+
 db_path: career.db

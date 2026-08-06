@@ -98,6 +98,22 @@ class Profile(BaseModel):
         return sorted(set(resolved))
 
 
+class SheetsConfig(BaseModel):
+    """Where the tracker spreadsheet lives.
+
+    The credential is referenced by path, never stored in the repo: the JSON
+    key is a password to a Google account and belongs outside version control.
+    """
+
+    # Path to the service-account JSON key, e.g. ~/.config/career-engine/gsa.json
+    credentials: str = ""
+    # The sheet's URL, or just its key (the long id in the middle of the URL).
+    spreadsheet: str = ""
+    # Rows to publish. A sheet with every eligible role in it is as unreadable
+    # as the database; anything you have already touched is kept regardless.
+    limit: int = 300
+
+
 class CompanyTarget(BaseModel):
     name: str
     source: Source
@@ -110,6 +126,7 @@ class CompanyTarget(BaseModel):
 class Settings(BaseModel):
     profile: Profile = Field(default_factory=Profile)
     companies: list[CompanyTarget] = Field(default_factory=list)
+    sheets: SheetsConfig = Field(default_factory=SheetsConfig)
     db_path: Path = Path("career.db")
 
     @classmethod
@@ -136,5 +153,6 @@ class Settings(BaseModel):
         return cls(
             profile=profile,
             companies=companies,
+            sheets=SheetsConfig(**(data.get("sheets") or {})),
             db_path=Path(data.get("db_path", "career.db")),
         )

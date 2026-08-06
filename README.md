@@ -12,15 +12,15 @@ and writing cover letters and outreach.
 
 ## Status
 
-Stage 1 of 4 is implemented and working end to end with no credentials of any
-kind.
+Stages 1-3 are implemented. Only the Sheets sync needs a credential; everything
+else runs with none.
 
 | Stage | Scope | State |
 | --- | --- | --- |
 | 1 | Board ingestion, dedup, eligibility gate, CLI | done |
-| 2 | Google Sheets rendering + daily digest | not started |
-| 3 | LLM fit scoring, ATS keyword coverage, resume tailoring | not started |
-| 4 | Cover letters, recruiter and referral emails | not started |
+| 2 | Resume scoring, ATS keyword coverage, gap analysis | done |
+| 3 | Google Sheets tracker, two-way sync, follow-ups | done |
+| 4 | LLM tailoring advice, cover letters, recruiter and referral emails | not started |
 
 ## Quick start
 
@@ -30,6 +30,11 @@ ce ingest          # fetch every board in companies.yaml and apply the gate
 ce list --track ml # show eligible ML roles
 ce why 3f9a2b41    # explain a verdict, with the text that caused it
 ce stats           # counts by track, source, and rejection reason
+ce score           # rank the eligible roles against your resumes
+ce show 3f9a2b41   # per-job coverage, which resume to send, what is missing
+ce gaps            # which missing skill blocks the most roles
+ce sync            # two-way sync with your Google Sheet
+ce todo            # follow-ups that are due, and what is in flight
 ```
 
 A representative run over the 37 boards in `companies.yaml`:
@@ -114,9 +119,38 @@ triggered them. Over-filtering is the failure mode you cannot see, so
 `ce why <id>` can always show its reasoning, and `ce stats` shows whether one
 rule is doing too much work.
 
-**Storage.** SQLite is the source of truth. The Google Sheet (stage 2) will be a
-rendered view that can be regenerated from it at any time, which is what makes
-questions like "what was my callback rate by resume variant" answerable later.
+**Storage.** SQLite is the source of truth and everything in it is disposable -
+`rm career.db && ce ingest` rebuilds it - with one exception. The `applications`
+table holds what no board can give back: that you applied, when, with which
+resume, who replied. Ingestion never writes to it.
+
+## The Google Sheet
+
+`ce sync` keeps a spreadsheet you can work from on a phone in step with the
+database. The sheet is split down the middle: everything left of `status` is
+regenerated on every sync, and the seven columns from `status` rightwards are
+yours.
+
+The sync **pulls before it pushes** - building a new grid from a database that
+has not yet seen your latest edits is exactly how a tracker loses an
+application. Three rules protect that:
+
+- a status may not move *backwards* (an accidental drag on a phone must not
+  erase an interview); the rejected edit is reported, never applied silently
+- a blank cell never erases a stored value
+- a job you have touched stays on the sheet however far it has since fallen
+  down the ranking
+
+Columns are located by name, so reordering or inserting one in the sheet is
+safe. Setup:
+
+1. create a Google Cloud project, enable the Sheets and Drive APIs
+2. create a service account, download a JSON key, keep it outside this repo
+3. share your sheet with the service account's `client_email` as an Editor
+4. point `sheets.credentials` and `sheets.spreadsheet` at them in `config.yaml`
+
+The key is referenced by path and never committed; `.gitignore` covers the
+usual filenames as a second line of defence.
 
 ## Configuration
 
@@ -153,13 +187,14 @@ adding companies that hire there.
 - Two Sigma, Citadel, Citadel Securities, Hudson River Trading and SIG run
   bespoke portals with no public board API. They need dedicated scrapers.
 - No SmartRecruiters adapter yet (Canva, Wise, Freshworks, Grab).
-- 1,644 eligible roles is more than anyone can read. Ranking them is stage 3's
-  job - the gate answers "may I apply", not "should I".
+- No LLM stage yet: tailoring advice, cover letters and outreach are stage 4.
+- Sheets sync is one-directional in one respect - deleting a row in the sheet
+  does not delete the application, it reappears on the next sync.
 
 ## Tests
 
 ```bash
-pytest        # 111 tests, no network access required
+python -m pytest   # 167 tests, no network access required
 ruff check .
 ```
 

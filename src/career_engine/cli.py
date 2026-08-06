@@ -1,9 +1,10 @@
-"""Command line interface: `ce ingest`, `ce list`, `ce why`, `ce stats`."""
+"""Command line interface: `ce ingest`, `ce list`, `ce why`, `ce sync`, `ce todo`."""
 
 from __future__ import annotations
 
 import json
 import logging
+from datetime import date
 from pathlib import Path
 
 import typer
@@ -11,7 +12,8 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from . import db
+from . import db, tracker
+from . import sheets as sheets_mod
 from .config import DEFAULT_COMPANIES, DEFAULT_CONFIG, Settings
 from .enrich import enrich as run_enrich
 from .models import Track
@@ -426,6 +428,76 @@ def stats(
         for key, count in sorted(data.items(), key=lambda kv: -kv[1]):
             table.add_row(key, str(count))
         console.print(table)
+
+
+@app.command()
+def sync(
+    config: Path = typer.Option(DEFAULT_CONFIG, "--config"),
+    companies: Path = typer.Option(DEFAULT_COMPANIES, "--companies"),
+    limit: int = typer.Option(0, "--limit", help="Rows to publish (0 = the configured limit)"),
+) -> None:
+    """Two-way sync with your Google Sheet: your edits down, the ranking up."""
+    settings = _settings(config, companies)
+    db.init(settings.db_path)
+    try:
+        report = sheets_mod.sync(settings, limit=limit or settings.sheets.limit)
+    except RuntimeError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from exc
+
+    console.print(
+        f"[bold green]{report.pulled}[/bold green] rows read from the sheet | "
+        f"[bold cyan]{report.pushed}[/bold cyan] rows written"
+    )
+    for note in report.conflicts:
+        # Never silent: a rejected edit you do not know about is worse than one
+        # that was applied.
+        console.print(f"[yellow]kept existing value - {escape(note)}[/yellow]")
+
+
+@app.command("todo")
+def todo(
+    config: Path = typer.Option(DEFAULT_CONFIG, "--config"),
+    companies: Path = typer.Option(DEFAULT_COMPANIES, "--companies"),
+) -> None:
+    """Follow-ups that are due, and what you have in flight."""
+    settings = _settings(config, companies)
+    db.init(settings.db_path)
+    with db.connect(settings.db_path) as conn:
+        due = sheets_mod.due_follow_ups(conn)
+        counts: dict[str, int] = {}
+        for record in tracker.load(conn).values():
+            if record.status:
+                counts[record.status] = counts.get(record.status, 0) + 1
+        titles = {
+            row["job_id"]: f"{row['company']} - {row['title']}"
+            for row in conn.execute("SELECT job_id, company, title FROM jobs")
+        }
+
+    if counts:
+        table = Table(title="In flight", show_edge=False)
+        table.add_column("status")
+        table.add_column("count", justify="right")
+        for status in tracker.STATUSES:
+            if counts.get(status):
+                table.add_row(status, str(counts[status]))
+        console.print(table)
+    if not due:
+        console.print("[dim]No follow-ups due.[/dim]")
+        return
+    table = Table(title="Follow up today", show_edge=False)
+    table.add_column("due")
+    table.add_column("job")
+    table.add_column("status")
+    table.add_column("contact")
+    for record in sorted(due, key=lambda a: a.follow_up_on or date.max):
+        table.add_row(
+            record.follow_up_on.isoformat() if record.follow_up_on else "",
+            titles.get(record.job_id, record.job_id),
+            record.status,
+            record.contact,
+        )
+    console.print(table)
 
 
 if __name__ == "__main__":

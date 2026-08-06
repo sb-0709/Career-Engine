@@ -1,0 +1,265 @@
+"""Google Sheets sync.
+
+The sheet is a *view* of the database plus a small number of columns you own.
+Everything to the left of the divider is regenerated on every sync and any edit
+there will be overwritten; everything from `status` rightwards is yours and is
+read back into the database before anything is written.
+
+The row-building and row-parsing halves are deliberately pure functions over
+lists of strings, so the whole reconciliation can be tested without a network
+or a credential - which is the part that would otherwise only ever be exercised
+against your live sheet.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Protocol
+
+from pydantic import BaseModel, Field
+
+from . import db, tracker
+from .config import Settings
+from .models import Region
+from .scoring import aggregate_gaps
+from .tracker import Application
+
+# Columns the engine owns. Rewritten wholesale on every sync.
+GENERATED = [
+    "job id",
+    "score",
+    "company",
+    "title",
+    "location",
+    "region",
+    "tracks",
+    "posted",
+    "use resume",
+    "coverage",
+    "missing required",
+    "add to resume",
+    "apply",
+]
+# Columns you own. Read first, never overwritten with anything but themselves.
+EDITABLE = [
+    "status",
+    "resume used",
+    "applied on",
+    "deadline",
+    "follow up",
+    "contact",
+    "notes",
+]
+HEADER = GENERATED + EDITABLE
+
+JOBS_TAB = "Jobs"
+GAPS_TAB = "Gaps"
+
+
+def _iso(value: date | None) -> str:
+    return value.isoformat() if value else ""
+
+
+def job_rows(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    apps: dict[str, Application],
+    limit: int = 300,
+) -> list[list[str]]:
+    """The generated half of every row, best-scoring first.
+
+    Capped at `limit`: a sheet of 1,553 rows is as unusable as the raw
+    database, and anything below the cut can be surfaced by re-running after
+    you have worked through the top. Anything you have already touched is kept
+    regardless of where it now ranks - losing an applied-to row would lose the
+    application.
+    """
+    known = set(settings.profile.known_skills)
+    rows: list[list[str]] = []
+    for i, row in enumerate(db.eligible_jobs(conn)):
+        job_id = row["job_id"]
+        if i >= limit and job_id not in apps:
+            continue
+        missing = json.loads(row["missing"] or "[]")
+        reword = [s for s in missing if s in known]
+        genuine = [s for s in missing if s not in known]
+        coverage = row["coverage"]
+        rows.append(
+            [
+                job_id,
+                str(row["total"] or ""),
+                row["company"],
+                row["title"],
+                row["location"] or "",
+                Region(row["region"]).value,
+                ", ".join(json.loads(row["tracks"])),
+                row["posted_at"] or "",
+                row["variant"] or "",
+                f"{round(coverage * 100)}%" if coverage is not None else "",
+                ", ".join(genuine),
+                ", ".join(reword),
+                row["apply_url"],
+            ]
+        )
+    return rows
+
+
+def parse_edits(values: list[list[str]]) -> dict[str, Application]:
+    """Read the columns you own back out of a sheet, keyed by job id.
+
+    Tolerant by design: the header is located by name rather than position, so
+    inserting a column or reordering them in the sheet does not corrupt the
+    read. A row whose job id is unrecognised is skipped rather than guessed at.
+    """
+    if not values:
+        return {}
+    header = [cell.strip().lower() for cell in values[0]]
+    try:
+        index = {name: header.index(name) for name in ["job id", *EDITABLE]}
+    except ValueError:
+        return {}
+
+    def cell(row: list[str], name: str) -> str:
+        position = index[name]
+        return row[position].strip() if position < len(row) else ""
+
+    edits: dict[str, Application] = {}
+    for row in values[1:]:
+        job_id = cell(row, "job id")
+        if not job_id:
+            continue
+        edits[job_id] = Application(
+            job_id=job_id,
+            status=cell(row, "status").lower(),
+            resume_used=cell(row, "resume used"),
+            applied_on=tracker._as_date(cell(row, "applied on")),
+            deadline=tracker._as_date(cell(row, "deadline")),
+            follow_up_on=tracker._as_date(cell(row, "follow up")),
+            contact=cell(row, "contact"),
+            notes=cell(row, "notes"),
+        )
+    return edits
+
+
+def editable_cells(app: Application | None) -> list[str]:
+    if app is None:
+        return [""] * len(EDITABLE)
+    return [
+        app.status,
+        app.resume_used,
+        _iso(app.applied_on),
+        _iso(app.deadline),
+        _iso(app.follow_up_on),
+        app.contact,
+        app.notes,
+    ]
+
+
+def gap_rows(conn: sqlite3.Connection, settings: Settings, limit: int = 30) -> list[list[str]]:
+    known = set(settings.profile.known_skills)
+    header = [["skill", "family", "roles blocked", "fix"]]
+    return header + [
+        [skill, family, str(count), "add to resume" if declared else "learn / skip"]
+        for skill, count, family, declared in aggregate_gaps(
+            db.all_scores(conn), limit=limit, known=known
+        )
+    ]
+
+
+class SyncReport(BaseModel):
+    pulled: int = 0  # rows whose edits changed the database
+    pushed: int = 0  # rows written back to the sheet
+    conflicts: list[str] = Field(default_factory=list)
+
+
+class Worksheet(Protocol):
+    """The slice of gspread's worksheet API this module uses."""
+
+    def get_all_values(self) -> list[list[str]]: ...
+    def clear(self) -> None: ...
+    def update(self, values: list[list[Any]], range_name: str) -> Any: ...
+    def freeze(self, rows: int = 0, cols: int = 0) -> Any: ...
+
+
+def reconcile(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    existing: list[list[str]],
+    limit: int = 300,
+) -> tuple[list[list[str]], SyncReport]:
+    """Pull the sheet's edits into the database, then build the sheet afresh.
+
+    Pull first, always. Building the new grid from a database that has not yet
+    seen your latest edits is exactly how a tracker loses an application.
+    """
+    report = SyncReport()
+    stored = tracker.load(conn)
+    for job_id, edited in parse_edits(existing).items():
+        outcome = tracker.merge(stored.get(job_id), edited)
+        report.conflicts.extend(f"{job_id}: {c}" for c in outcome.conflicts)
+        if outcome.changed:
+            tracker.save(conn, outcome.result)
+            report.pulled += 1
+        stored[job_id] = outcome.result
+
+    grid = [HEADER]
+    for generated in job_rows(conn, settings, stored, limit=limit):
+        grid.append(generated + editable_cells(stored.get(generated[0])))
+    report.pushed = len(grid) - 1
+    return grid, report
+
+
+def open_sheet(settings: Settings) -> Any:
+    """Authorise with the service-account key and open the spreadsheet."""
+    import gspread  # imported lazily: every other command runs without it
+
+    sheets = settings.sheets
+    if not sheets.credentials or not sheets.spreadsheet:
+        raise RuntimeError(
+            "Google Sheets is not configured - set sheets.credentials (path to the "
+            "service-account JSON) and sheets.spreadsheet (the sheet's URL or key) "
+            "in config.yaml."
+        )
+    path = Path(sheets.credentials).expanduser()
+    if not path.exists():
+        raise RuntimeError(f"service-account key not found at {path}")
+    client = gspread.service_account(filename=str(path))
+    key = sheets.spreadsheet
+    return client.open_by_url(key) if key.startswith("http") else client.open_by_key(key)
+
+
+def _tab(book: Any, title: str, rows: int, cols: int) -> Worksheet:
+    try:
+        return book.worksheet(title)
+    except Exception:
+        return book.add_worksheet(title=title, rows=max(rows, 100), cols=max(cols, 26))
+
+
+def _write(sheet: Worksheet, grid: list[list[str]]) -> None:
+    sheet.clear()
+    sheet.update(grid, "A1")
+    sheet.freeze(rows=1)
+
+
+def sync(settings: Settings, limit: int = 300) -> SyncReport:
+    """Two-way sync: your edits down, the ranked list up."""
+    book = open_sheet(settings)
+    jobs = _tab(book, JOBS_TAB, limit + 10, len(HEADER))
+    with db.connect(settings.db_path) as conn:
+        grid, report = reconcile(conn, settings, jobs.get_all_values(), limit=limit)
+        _write(jobs, grid)
+        _write(_tab(book, GAPS_TAB, 40, 4), gap_rows(conn, settings))
+    return report
+
+
+def due_follow_ups(conn: sqlite3.Connection, today: date | None = None) -> list[Application]:
+    """Applications whose follow-up date has arrived."""
+    when = today or datetime.utcnow().date()
+    return [
+        app
+        for app in tracker.load(conn).values()
+        if app.follow_up_on and app.follow_up_on <= when and app.status not in ("rejected", "offer")
+    ]
