@@ -1,0 +1,205 @@
+"""Pluggable LLM providers.
+
+Three providers behind one interface, chosen by `llm.provider` in config.yaml,
+so moving from Gemini's free tier to Claude later is a one-line change rather
+than a rewrite. Each is a single HTTP call made with the httpx already in the
+dependency list - three vendor SDKs, each with its own auth and pinning
+requirements, would be a lot of surface area for what is one POST.
+
+Nothing here decides *what* to ask. The prompts and, more importantly, the
+checks applied to the answer live in writer.py.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Protocol
+
+import httpx
+
+from .config import LLMConfig
+
+TIMEOUT = httpx.Timeout(120.0, connect=15.0)
+
+
+class LLMError(RuntimeError):
+    """Anything that stopped a completion coming back."""
+
+
+class Provider(Protocol):
+    name: str
+
+    def complete(self, system: str, prompt: str) -> str: ...
+
+
+def _from_dotenv(variable: str) -> str:
+    """Read one variable out of a local .env, without a dependency.
+
+    .env is gitignored, so it is the natural place for a key on a laptop, and
+    requiring the shell export every session is friction with no safety gain.
+    """
+    path = Path(".env")
+    if not path.exists():
+        return ""
+    for line in path.read_text().splitlines():
+        name, _, value = line.partition("=")
+        if name.strip() == variable:
+            return value.strip().strip("'\"")
+    return ""
+
+
+def _api_key(config: LLMConfig) -> str:
+    """The key, from the environment or .env. Never from config.yaml, which is committed."""
+    variable = config.api_key_env or DEFAULT_KEY_ENV[config.provider]
+    key = os.environ.get(variable, "").strip() or _from_dotenv(variable)
+    if not key:
+        raise LLMError(
+            f"{variable} is not set. Export it in your shell "
+            f"(`export {variable}=...`), or put it in a .env file, which is gitignored."
+        )
+    return key
+
+
+def _post(url: str, payload: dict, headers: dict) -> dict:
+    try:
+        response = httpx.post(url, json=payload, headers=headers, timeout=TIMEOUT)
+    except httpx.HTTPError as exc:
+        raise LLMError(f"could not reach the model: {exc}") from exc
+    if response.status_code == 429:
+        raise LLMError("rate limited by the provider - wait a minute and retry")
+    if response.status_code >= 400:
+        raise LLMError(f"{response.status_code} from the provider: {response.text[:400]}")
+    return response.json()
+
+
+class Gemini:
+    """Google AI Studio. Free tier, no card, large context."""
+
+    name = "gemini"
+
+    def __init__(self, config: LLMConfig) -> None:
+        self.config = config
+        self.model = config.model or "gemini-2.5-flash"
+
+    def complete(self, system: str, prompt: str) -> str:
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{self.model}:generateContent"
+        )
+        payload = {
+            "system_instruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": self.config.temperature,
+                "maxOutputTokens": self.config.max_tokens,
+            },
+        }
+        data = _post(url, payload, {"x-goog-api-key": _api_key(self.config)})
+        try:
+            parts = data["candidates"][0]["content"]["parts"]
+        except (KeyError, IndexError) as exc:
+            # A blocked or truncated response has no parts at all; say which.
+            reason = (data.get("candidates") or [{}])[0].get("finishReason", "unknown")
+            raise LLMError(f"no completion returned (finishReason={reason})") from exc
+        return "".join(part.get("text", "") for part in parts).strip()
+
+
+class Anthropic:
+    name = "anthropic"
+
+    def __init__(self, config: LLMConfig) -> None:
+        self.config = config
+        self.model = config.model or "claude-sonnet-4-20250514"
+
+    def complete(self, system: str, prompt: str) -> str:
+        data = _post(
+            "https://api.anthropic.com/v1/messages",
+            {
+                "model": self.model,
+                "system": system,
+                "max_tokens": self.config.max_tokens,
+                "temperature": self.config.temperature,
+                "messages": [{"role": "user", "content": prompt}],
+            },
+            {
+                "x-api-key": _api_key(self.config),
+                "anthropic-version": "2023-06-01",
+            },
+        )
+        blocks = [b.get("text", "") for b in data.get("content", []) if b.get("type") == "text"]
+        if not blocks:
+            raise LLMError("no completion returned")
+        return "".join(blocks).strip()
+
+
+class OpenAI:
+    name = "openai"
+
+    def __init__(self, config: LLMConfig) -> None:
+        self.config = config
+        self.model = config.model or "gpt-4o-mini"
+
+    def complete(self, system: str, prompt: str) -> str:
+        data = _post(
+            f"{self.config.base_url or 'https://api.openai.com/v1'}/chat/completions",
+            {
+                "model": self.model,
+                "temperature": self.config.temperature,
+                "max_tokens": self.config.max_tokens,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ],
+            },
+            {"Authorization": f"Bearer {_api_key(self.config)}"},
+        )
+        try:
+            return data["choices"][0]["message"]["content"].strip()
+        except (KeyError, IndexError) as exc:
+            raise LLMError("no completion returned") from exc
+
+
+PROVIDERS: dict[str, type] = {
+    "gemini": Gemini,
+    "anthropic": Anthropic,
+    "openai": OpenAI,
+}
+
+DEFAULT_KEY_ENV: dict[str, str] = {
+    "gemini": "GEMINI_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+    # OpenAI-compatible, so this also covers Groq, OpenRouter and a local
+    # server: set llm.base_url and llm.api_key_env accordingly.
+    "openai": "OPENAI_API_KEY",
+}
+
+
+def build(config: LLMConfig) -> Provider:
+    try:
+        return PROVIDERS[config.provider](config)
+    except KeyError as exc:
+        raise LLMError(
+            f"unknown llm.provider {config.provider!r} - use one of: "
+            f"{', '.join(sorted(PROVIDERS))}"
+        ) from exc
+
+
+def complete_json(provider: Provider, system: str, prompt: str) -> dict:
+    """A completion parsed as JSON, tolerating a fenced code block around it.
+
+    Models wrap JSON in ```json fences often enough that failing on it would be
+    a self-inflicted error rather than a real one.
+    """
+    text = provider.complete(system, prompt).strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[-1]
+        text = text.rsplit("```", 1)[0]
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end == -1:
+        raise LLMError(f"expected JSON, got: {text[:200]}")
+    try:
+        return json.loads(text[start : end + 1])
+    except json.JSONDecodeError as exc:
+        raise LLMError(f"malformed JSON from the model: {exc}") from exc

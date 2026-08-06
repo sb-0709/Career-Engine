@@ -74,4 +74,21 @@ sheets:
   # far down the ranking they have since fallen.
   limit: 300
 
+
+# Which model writes the tailoring advice and outreach. Swapping provider is
+# this one line plus that provider's key.
+#   gemini    - free tier, no card: https://aistudio.google.com/apikey
+#   anthropic - best writing quality, paid
+#   openai    - also covers Groq / OpenRouter / a local server, via base_url
+llm:
+  provider: gemini
+  model: ""            # blank = that provider's default (gemini-2.5-flash)
+  api_key_env: ""      # blank = GEMINI_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY
+  base_url: ""         # only for OpenAI-compatible endpoints
+  temperature: 0.3
+  max_tokens: 2048
+
+# Generated letters and messages land here, one folder per role. Gitignored.
+artifacts: artifacts
+
 db_path: career.db

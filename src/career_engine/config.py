@@ -114,6 +114,35 @@ class SheetsConfig(BaseModel):
     limit: int = 300
 
 
+class LLMConfig(BaseModel):
+    """Which model writes the tailoring advice and outreach.
+
+    Provider-agnostic on purpose: the free tier you start on is unlikely to be
+    the one you finish on, and that should be a one-line change.
+    """
+
+    provider: str = "gemini"  # gemini | anthropic | openai
+    model: str = ""  # blank = that provider's sensible default
+    # The environment variable holding the key. The key itself is never written
+    # to this file, which is committed.
+    api_key_env: str = ""
+    # For OpenAI-compatible endpoints: Groq, OpenRouter, or a local server.
+    base_url: str = ""
+    temperature: float = 0.3
+    max_tokens: int = 2048
+
+    @field_validator("provider")
+    @classmethod
+    def _known_provider(cls, value: str) -> str:
+        allowed = {"gemini", "anthropic", "openai"}
+        if value not in allowed:
+            raise ValueError(
+                f"unknown llm.provider {value!r} - use one of: {', '.join(sorted(allowed))}. "
+                "Groq and OpenRouter are OpenAI-compatible: use 'openai' with a base_url."
+            )
+        return value
+
+
 class CompanyTarget(BaseModel):
     name: str
     source: Source
@@ -127,7 +156,10 @@ class Settings(BaseModel):
     profile: Profile = Field(default_factory=Profile)
     companies: list[CompanyTarget] = Field(default_factory=list)
     sheets: SheetsConfig = Field(default_factory=SheetsConfig)
+    llm: LLMConfig = Field(default_factory=LLMConfig)
     db_path: Path = Path("career.db")
+    # Where generated letters and messages are written. Gitignored.
+    artifacts: Path = Path("artifacts")
 
     @classmethod
     def load(
@@ -154,5 +186,7 @@ class Settings(BaseModel):
             profile=profile,
             companies=companies,
             sheets=SheetsConfig(**(data.get("sheets") or {})),
+            llm=LLMConfig(**(data.get("llm") or {})),
             db_path=Path(data.get("db_path", "career.db")),
+            artifacts=Path(data.get("artifacts", "artifacts")),
         )

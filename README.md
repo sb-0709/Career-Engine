@@ -12,15 +12,16 @@ and writing cover letters and outreach.
 
 ## Status
 
-Stages 1-3 are implemented. Only the Sheets sync needs a credential; everything
-else runs with none.
+All four stages are implemented. Ingestion, filtering and scoring need no
+credentials at all; the Sheets sync needs a Google service account, and the
+writing stage an LLM key.
 
 | Stage | Scope | State |
 | --- | --- | --- |
 | 1 | Board ingestion, dedup, eligibility gate, CLI | done |
 | 2 | Resume scoring, ATS keyword coverage, gap analysis | done |
 | 3 | Google Sheets tracker, two-way sync, follow-ups | done |
-| 4 | LLM tailoring advice, cover letters, recruiter and referral emails | not started |
+| 4 | LLM tailoring advice, cover letters, recruiter and referral emails | done |
 
 ## Quick start
 
@@ -35,6 +36,10 @@ ce show 3f9a2b41   # per-job coverage, which resume to send, what is missing
 ce gaps            # which missing skill blocks the most roles
 ce sync            # two-way sync with your Google Sheet
 ce todo            # follow-ups that are due, and what is in flight
+ce tailor 3f9a2b41 # how to re-cut your resume for one posting
+ce write 3f9a2b41 --kind cover      # cover letter, saved as a draft
+ce write 3f9a2b41 --kind recruiter  # cold email to a recruiter
+ce write 3f9a2b41 --kind referral --contact Priya
 ```
 
 A representative run over the 37 boards in `companies.yaml`:
@@ -182,19 +187,50 @@ coverage is a company-list problem rather than a filter one: `home` returns
 little because few of these employers post India roles, and fixing that means
 adding companies that hire there.
 
+## The writing stage
+
+The failure mode of a model on a resume is not bad prose, it is a confident
+invention: a metric you never measured, a framework you have never opened. You
+have to defend every line of this in an interview, so nothing generated is
+trusted on its own. Two deterministic checks run over every output:
+
+- **skills** - anything named that is neither in your resume nor in
+  `known_skills` is flagged
+- **numbers** - any figure not already in your resume is flagged, and a
+  *rewritten bullet* is held to the tighter test of only reusing numbers from
+  the bullet it replaces
+
+Flagged text is shown, clearly marked, and the warning is written into the
+saved file - not just the terminal - because the file is what gets copied into
+an email three weeks later. Dropping it silently would hide a model that keeps
+overreaching; keeping it silently would put a lie in front of a recruiter.
+
+The deterministic analysis is handed *to* the model rather than left for it to
+re-derive: it is told which required skills your resume evidences, which are
+genuinely missing, and which you have declared but not written down. It is
+better at rephrasing than at matching, and the code is better at matching.
+
+**Nothing is ever sent.** Every generation is a file under `artifacts/`,
+gitignored, one folder per role.
+
+**Providers are pluggable.** `llm.provider` selects `gemini` (free tier),
+`anthropic`, or `openai` - the last of which also covers Groq, OpenRouter and a
+local server via `llm.base_url`. Keys come from the environment or a gitignored
+`.env`, never from `config.yaml`.
+
 ## Known gaps
 
 - Two Sigma, Citadel, Citadel Securities, Hudson River Trading and SIG run
   bespoke portals with no public board API. They need dedicated scrapers.
 - No SmartRecruiters adapter yet (Canva, Wise, Freshworks, Grab).
-- No LLM stage yet: tailoring advice, cover letters and outreach are stage 4.
+- No Gmail integration: drafts are files, and you paste them yourself.
 - Sheets sync is one-directional in one respect - deleting a row in the sheet
   does not delete the application, it reappears on the next sync.
 
 ## Tests
 
 ```bash
-python -m pytest   # 167 tests, no network access required
+python -m pytest   # 186 tests, no network access required
 ruff check .
 ```
 

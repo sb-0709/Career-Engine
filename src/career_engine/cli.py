@@ -12,10 +12,11 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from . import db, tracker
+from . import db, tracker, writer
 from . import sheets as sheets_mod
 from .config import DEFAULT_COMPANIES, DEFAULT_CONFIG, Settings
 from .enrich import enrich as run_enrich
+from .llm import LLMError
 from .models import Track
 from .pipeline import ingest as run_ingest
 from .pipeline import reevaluate as run_reevaluate
@@ -498,6 +499,131 @@ def todo(
             record.contact,
         )
     console.print(table)
+
+
+def _writing_context(settings: Settings, job_id: str, variant: str = ""):
+    """The job, the right resume, its score, and a configured provider."""
+    from .llm import build as build_provider
+    from .resume import load_resumes
+
+    with db.connect(settings.db_path) as conn:
+        try:
+            job, score = writer.load_job(conn, job_id)
+        except LookupError as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(1) from exc
+    resumes = load_resumes(settings.profile.resumes)
+    if not resumes:
+        console.print("[red]No resumes configured - set profile.resumes in config.yaml.[/red]")
+        raise typer.Exit(1)
+    # The scorer already worked out which variant covers this posting better;
+    # overriding it should be deliberate, not the default.
+    name = variant or (score.variant if score else "") or next(iter(resumes))
+    if name not in resumes:
+        console.print(f"[red]No resume variant {name!r} - have: {', '.join(resumes)}[/red]")
+        raise typer.Exit(1)
+    return job, resumes[name], score, build_provider(settings.llm)
+
+
+def _report_check(check: writer.Check) -> None:
+    if check.clean:
+        console.print("[green]checked: every claim is backed by your resume[/green]")
+        return
+    console.print("[yellow]unverified claims - fix these before sending:[/yellow]")
+    if check.unsupported_skills:
+        console.print(f"  skills not in your resume: {', '.join(check.unsupported_skills)}")
+    if check.unsupported_numbers:
+        console.print(f"  figures not in your resume: {', '.join(check.unsupported_numbers)}")
+
+
+@app.command()
+def tailor(
+    job_id: str = typer.Argument(..., help="Job id or a unique prefix"),
+    variant: str = typer.Option("", "--variant", help="Force a resume variant"),
+    config: Path = typer.Option(DEFAULT_CONFIG, "--config"),
+    companies: Path = typer.Option(DEFAULT_COMPANIES, "--companies"),
+) -> None:
+    """How to re-cut your resume for one posting, without inventing anything."""
+    settings = _settings(config, companies)
+    job, resume, score, provider = _writing_context(settings, job_id, variant)
+    if score is None:
+        console.print("[yellow]This job has not been scored - run `ce score` first.[/yellow]")
+        raise typer.Exit(1)
+    known = set(settings.profile.known_skills)
+    try:
+        advice = writer.tailor(provider, job, resume, score, known)
+    except LLMError as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]")
+        raise typer.Exit(1) from exc
+
+    console.print(f"[bold]{job.company}[/bold] - {job.title}  [dim]({advice.variant} resume)[/dim]")
+    console.print(f"\n{escape(advice.summary)}\n")
+    if advice.emphasise:
+        console.print("[bold]Lead with[/bold]")
+        for item in advice.emphasise:
+            console.print(f"  - {escape(item)}")
+    for edit in advice.bullets:
+        console.print(f"\n[dim]{escape(edit.original)}[/dim]")
+        colour = "green" if edit.check.clean else "yellow"
+        console.print(f"[{colour}]-> {escape(edit.rewritten)}[/{colour}]")
+        if edit.reason:
+            console.print(f"   [dim]{escape(edit.reason)}[/dim]")
+        if not edit.check.clean:
+            _report_check(edit.check)
+    if advice.add_keywords:
+        words = escape(", ".join(advice.add_keywords))
+        console.print(f"\n[bold]Keywords to work in:[/bold] {words}")
+    if advice.honest_gaps:
+        console.print("\n[bold]Cannot be claimed from this resume[/bold]")
+        for gap in advice.honest_gaps:
+            console.print(f"  - {escape(gap)}")
+    if advice.flagged:
+        console.print(
+            f"\n[yellow]{advice.flagged} rewritten bullet(s) added something your resume "
+            "does not support - do not use those as written.[/yellow]"
+        )
+
+
+@app.command()
+def write(
+    job_id: str = typer.Argument(..., help="Job id or a unique prefix"),
+    kind: str = typer.Option("cover", "--kind", help="cover | recruiter | referral"),
+    contact: str = typer.Option("", "--contact", help="Name, for a referral"),
+    relationship: str = typer.Option(
+        "a former colleague", "--relationship", help="How you know them"
+    ),
+    variant: str = typer.Option("", "--variant"),
+    config: Path = typer.Option(DEFAULT_CONFIG, "--config"),
+    companies: Path = typer.Option(DEFAULT_COMPANIES, "--companies"),
+) -> None:
+    """Draft a cover letter, recruiter email, or referral request.
+
+    Always a draft on disk. Nothing is ever sent.
+    """
+    settings = _settings(config, companies)
+    job, resume, _, provider = _writing_context(settings, job_id, variant)
+    known = set(settings.profile.known_skills)
+    graduation = settings.profile.graduation.strftime("%B %Y")
+    try:
+        if kind == "cover":
+            draft = writer.cover_letter(provider, job, resume, known)
+        elif kind == "recruiter":
+            draft = writer.recruiter_email(provider, job, resume, known, graduation)
+        elif kind == "referral":
+            draft = writer.referral_message(provider, job, resume, known, contact, relationship)
+        else:
+            console.print(f"[red]unknown --kind {kind!r} - cover | recruiter | referral[/red]")
+            raise typer.Exit(1)
+    except LLMError as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]")
+        raise typer.Exit(1) from exc
+
+    path = writer.save_draft(settings, job, draft)
+    console.print(f"[bold]Subject:[/bold] {escape(draft.subject)}\n")
+    console.print(escape(draft.body))
+    console.print()
+    _report_check(draft.check)
+    console.print(f"[dim]saved to {path}[/dim]")
 
 
 if __name__ == "__main__":
