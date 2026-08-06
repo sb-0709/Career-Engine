@@ -23,6 +23,7 @@ writing stage an LLM key.
 | 3 | Google Sheets tracker, two-way sync, follow-ups | done |
 | 4 | LLM tailoring advice, cover letters, recruiter and referral emails | done |
 | 5 | Local web app: browse, generate and track in a browser | done |
+| 6 | Daily unattended run on GitHub Actions, with a digest | done |
 
 ## Quick start
 
@@ -43,6 +44,8 @@ ce write 3f9a2b41 --kind cover      # cover letter, saved as a draft
 ce write 3f9a2b41 --kind recruiter  # cold email to a recruiter
 ce write 3f9a2b41 --kind referral --contact Priya
 ce serve           # the local web app: browse, draft, and track in a browser
+ce daily           # the unattended run: ingest, enrich, score, sync, digest
+ce pull            # take the database the scheduled GitHub run produced
 ```
 
 A representative run over the 37 boards in `companies.yaml`:
@@ -205,6 +208,56 @@ Generated drafts are stored in the database as well as written to
 `artifacts/`, and revisiting a page shows the stored one rather than spending
 API quota again. Regenerating is an explicit click.
 
+## The daily run
+
+`ce daily` is the whole pipeline in one command - ingest, enrich, re-gate,
+score, sync the sheet - and it writes a digest to `artifacts/digests/`. The
+digest is the point: a log saying 18,000 postings were fetched tells you
+nothing, whereas *these 25 roles appeared overnight, these 3 you were pursuing
+have closed, and you owe two people a reply today* is the morning's work.
+
+Nothing in it aborts the run. A board timing out or an expired sheet
+credential is recorded in the digest and the rest still happens, because a
+scheduled run that throws away four good minutes of work over one bad board is
+worse than useless.
+
+Two judgement calls in what it reports:
+
+**New means new since the previous run**, not new today, so a run that gets
+skipped does not create a hole. The very first run reports nothing as new,
+since 1,500 rows is not a digest.
+
+**Closed only covers roles you had marked**, and only after three days of
+absence. A board that 500s for a morning would otherwise announce that its
+entire company had shut down, and a digest that cries wolf stops being read.
+
+### On GitHub Actions
+
+`.github/workflows/daily.yml` runs it at 06:00 New York every morning, so the
+ranking is fresh before you look and a sleeping laptop cannot skip it. Two
+repository secrets:
+
+| secret | what |
+| --- | --- |
+| `GOOGLE_SERVICE_ACCOUNT` | the whole service-account JSON, pasted |
+| `SPREADSHEET_URL` | your sheet's URL |
+
+The database is state and a runner is disposable, so it lives on an orphan
+`data` branch, gzipped - **not tidiness**: at 109MB raw it is past GitHub's
+100MB hard limit and the push is rejected outright, while the same file
+compresses to about 19MB because it is mostly job-description text. The branch
+is force-pushed as a single commit, since the history of a binary that size
+would grow every clone forever.
+
+`ce pull` brings that database down to your laptop. It refuses if you have
+applications the runner has never seen - your application history is the one
+thing in there that cannot be rebuilt, and it reaches the runner through the
+sheet, so the fix is `ce sync` first.
+
+The resumes are committed, which is what lets the runner score. That is only
+acceptable while the repository is private, so the workflow's first step fails
+the run if it ever finds itself on a public repo with `resumes/` present.
+
 ## The writing stage
 
 The failure mode of a model on a resume is not bad prose, it is a confident
@@ -248,7 +301,7 @@ local server via `llm.base_url`. Keys come from the environment or a gitignored
 ## Tests
 
 ```bash
-python -m pytest   # 209 tests, no network access required
+python -m pytest   # 228 tests, no network access required
 ruff check .
 ```
 

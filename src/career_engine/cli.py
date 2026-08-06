@@ -12,6 +12,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
+from . import daily as daily_mod
 from . import db, tracker, writer
 from . import sheets as sheets_mod
 from .config import DEFAULT_COMPANIES, DEFAULT_CONFIG, Settings
@@ -654,6 +655,59 @@ def write(
     console.print()
     _report_check(writer.Check(**result.payload.get("check", {})))
     console.print(f"[dim]saved to {writer.artifact_path(settings, job, kind)}[/dim]")
+
+
+@app.command()
+def daily(
+    no_enrich: bool = typer.Option(False, "--no-enrich"),
+    no_sync: bool = typer.Option(False, "--no-sync"),
+    config: Path = typer.Option(DEFAULT_CONFIG, "--config"),
+    companies: Path = typer.Option(DEFAULT_COMPANIES, "--companies"),
+    verbose: bool = typer.Option(False, "--verbose", "-v"),
+) -> None:
+    """The unattended run: ingest, enrich, score, sync, and write a digest.
+
+    Built for a scheduler. A failing board or an expired sheet credential is
+    reported in the digest rather than losing the rest of the run.
+    """
+    logging.basicConfig(level=logging.INFO if verbose else logging.WARNING, format="%(message)s")
+    settings = _settings(config, companies)
+    digest = daily_mod.run(settings, enrich=not no_enrich, sync=not no_sync)
+    path = daily_mod.save(settings, digest)
+    console.print(daily_mod.render(digest))
+    console.print(f"[dim]saved to {path}[/dim]")
+    if digest.errors:
+        # A non-zero exit is what makes a scheduled run visible as failed.
+        raise typer.Exit(1)
+
+
+@app.command()
+def pull(
+    force: bool = typer.Option(False, "--force", help="Pull even with unsynced applications"),
+    branch: str = typer.Option("data", "--branch"),
+    config: Path = typer.Option(DEFAULT_CONFIG, "--config"),
+    companies: Path = typer.Option(DEFAULT_COMPANIES, "--companies"),
+) -> None:
+    """Take the database the scheduled GitHub run produced.
+
+    Everything except your application history is disposable, so pulling is
+    normally free - but the runner has never seen a status you set locally and
+    did not sync, so that case stops and says so.
+    """
+    settings = _settings(config, companies)
+    unsynced = daily_mod.unsynced_applications(settings)
+    if unsynced and not force:
+        console.print(
+            f"[yellow]{len(unsynced)} application(s) exist only in your local "
+            "database. Run `ce sync` first so the scheduled run can see them, "
+            "or `ce pull --force` to overwrite.[/yellow]"
+        )
+        for line in unsynced[:10]:
+            console.print(f"  {escape(line)}")
+        raise typer.Exit(1)
+
+    backup = daily_mod.pull(settings, branch)
+    console.print(f"[green]pulled[/green] - previous database kept at {backup}")
 
 
 @app.command()

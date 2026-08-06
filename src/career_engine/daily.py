@@ -1,0 +1,310 @@
+"""The unattended daily run, and the digest that reports what it changed.
+
+A scheduled run has nobody watching it, so the two things that matter are that
+it cannot corrupt state when something fails halfway, and that it produces a
+short readable account of what moved. A log of 17,000 fetched postings is not
+that account: what you want each morning is the handful of roles that appeared
+overnight, the ones that closed, and what you owe someone a reply on.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import sqlite3
+import subprocess
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+
+from . import db, pipeline, tracker
+from . import enrich as enrich_mod
+from . import sheets as sheets_mod
+from .config import Settings
+
+# A posting missing from this many consecutive daily runs is treated as closed.
+# One run is not enough: a board that 500s for a morning would otherwise report
+# its whole company as closed, which is the kind of false alarm that teaches
+# you to stop reading the digest.
+STALE_AFTER_DAYS = 3
+
+
+class Listing(BaseModel):
+    """One role, flattened for the digest."""
+
+    job_id: str
+    company: str
+    title: str
+    location: str = ""
+    score: int = 0
+    coverage: int = 0
+    variant: str = ""
+    region: str = ""
+    apply_url: str = ""
+
+
+class Digest(BaseModel):
+    """What one daily run changed. Rendered to markdown, stored as JSON."""
+
+    ran_at: datetime = Field(default_factory=datetime.utcnow)
+    fetched: int = 0
+    new_jobs: int = 0
+    eligible: int = 0
+    rejected: int = 0
+    enriched: int = 0
+    scored: int = 0
+    synced: int = 0
+    new_roles: list[Listing] = Field(default_factory=list)
+    closed: list[Listing] = Field(default_factory=list)
+    follow_ups: list[str] = Field(default_factory=list)
+    failures: list[tuple[str, str]] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+
+    @property
+    def headline(self) -> str:
+        parts = [f"{len(self.new_roles)} new"]
+        if self.closed:
+            parts.append(f"{len(self.closed)} closed")
+        if self.follow_ups:
+            parts.append(f"{len(self.follow_ups)} to follow up")
+        return ", ".join(parts)
+
+
+def _listing(row: sqlite3.Row) -> Listing:
+    return Listing(
+        job_id=row["job_id"],
+        company=row["company"],
+        title=row["title"],
+        location=row["location"] or "",
+        score=row["total"] or 0,
+        coverage=round((row["coverage"] or 0) * 100),
+        variant=row["variant"] or "",
+        region=row["region"] or "",
+        apply_url=row["apply_url"],
+    )
+
+
+def previous_run(conn: sqlite3.Connection) -> str | None:
+    """When the run before the current one started.
+
+    The current run has already inserted its own row by the time the digest is
+    built, so this deliberately takes the second most recent.
+    """
+    rows = conn.execute(
+        "SELECT started_at FROM runs ORDER BY run_id DESC LIMIT 2"
+    ).fetchall()
+    return rows[1]["started_at"] if len(rows) > 1 else None
+
+
+def new_since(conn: sqlite3.Connection, since: str | None, limit: int = 25) -> list[Listing]:
+    """Eligible roles first seen since the previous run, best fit first."""
+    if since is None:
+        # The first ever run: everything is new, which is not news.
+        return []
+    rows = conn.execute(
+        """SELECT j.*, e.region, s.total, s.coverage, s.variant
+           FROM jobs j
+           JOIN eligibility e ON e.job_id = j.job_id
+           LEFT JOIN scores s ON s.job_id = j.job_id
+           WHERE e.verdict = 'eligible' AND j.first_seen >= ?
+           ORDER BY COALESCE(s.total, 0) DESC""",
+        (since,),
+    ).fetchall()
+    return [_listing(row) for row in rows[:limit]]
+
+
+def closed_since(
+    conn: sqlite3.Connection, now: datetime | None = None, limit: int = 25
+) -> list[Listing]:
+    """Roles you were tracking that have dropped off their board.
+
+    Only ones you had marked - a role you never looked at closing is not worth
+    telling you about, but one you meant to apply to is.
+    """
+    cutoff = ((now or datetime.utcnow()) - timedelta(days=STALE_AFTER_DAYS)).isoformat(
+        timespec="seconds"
+    )
+    rows = conn.execute(
+        """SELECT j.*, e.region, s.total, s.coverage, s.variant
+           FROM jobs j
+           JOIN eligibility e ON e.job_id = j.job_id
+           JOIN applications a ON a.job_id = j.job_id
+           LEFT JOIN scores s ON s.job_id = j.job_id
+           WHERE j.last_seen < ?
+             AND a.status NOT IN ('', 'skipped', 'rejected', 'offer')
+           ORDER BY COALESCE(s.total, 0) DESC""",
+        (cutoff,),
+    ).fetchall()
+    return [_listing(row) for row in rows[:limit]]
+
+
+def build_digest(settings: Settings, report: pipeline.RunReport, **counts) -> Digest:
+    with db.connect(settings.db_path) as conn:
+        titles = {
+            row["job_id"]: f"{row['company']} - {row['title']}"
+            for row in conn.execute("SELECT job_id, company, title FROM jobs")
+        }
+        due = sheets_mod.due_follow_ups(conn)
+        digest = Digest(
+            fetched=report.fetched,
+            new_jobs=report.new_jobs,
+            eligible=report.eligible,
+            rejected=report.rejected,
+            scored=report.scored,
+            failures=report.failures,
+            new_roles=new_since(conn, previous_run(conn)),
+            closed=closed_since(conn),
+            follow_ups=[
+                f"{record.follow_up_on} - {titles.get(record.job_id, record.job_id)}"
+                f" ({record.status})"
+                for record in sorted(due, key=lambda a: a.follow_up_on or date.max)
+            ],
+            **counts,
+        )
+    return digest
+
+
+def render(digest: Digest) -> str:
+    """Markdown, because it reads fine as plain text and renders in a job summary."""
+    out = [
+        f"# Career Engine - {digest.ran_at:%Y-%m-%d}",
+        "",
+        f"**{digest.headline}**",
+        "",
+        f"{digest.fetched} fetched, {digest.new_jobs} new postings, "
+        f"{digest.eligible} eligible, {digest.rejected} filtered out.",
+    ]
+    if digest.enriched:
+        out.append(f"{digest.enriched} descriptions fetched.")
+    if digest.synced:
+        out.append(f"{digest.synced} rows written to the sheet.")
+
+    if digest.new_roles:
+        out += ["", "## New since the last run", "", "| fit | company | role | where | resume |",
+                "| ---: | --- | --- | --- | --- |"]
+        for role in digest.new_roles:
+            out.append(
+                f"| {role.score} | {role.company} | [{role.title}]({role.apply_url}) "
+                f"| {role.location} | {role.variant} |"
+            )
+
+    if digest.follow_ups:
+        out += ["", "## Follow up", ""] + [f"- {line}" for line in digest.follow_ups]
+
+    if digest.closed:
+        out += [
+            "",
+            "## Gone from the board",
+            "",
+            "You had these marked and they are no longer listed:",
+            "",
+        ] + [f"- {role.company} - {role.title}" for role in digest.closed]
+
+    if digest.failures:
+        out += ["", "## Boards that failed", ""] + [
+            f"- `{name}`: {error}" for name, error in digest.failures
+        ]
+    if digest.errors:
+        out += ["", "## Errors", ""] + [f"- {error}" for error in digest.errors]
+
+    return "\n".join(out) + "\n"
+
+
+def save(settings: Settings, digest: Digest) -> Path:
+    directory = Path(settings.artifacts) / "digests"
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{digest.ran_at:%Y-%m-%d}.md"
+    path.write_text(render(digest))
+    (directory / f"{digest.ran_at:%Y-%m-%d}.json").write_text(digest.model_dump_json(indent=2))
+    (directory / "latest.md").write_text(render(digest))
+    return path
+
+
+def run(settings: Settings, enrich: bool = True, sync: bool = True) -> Digest:
+    """Ingest, enrich, score, sync. Returns the digest; never raises for a
+    partial failure.
+
+    A board being down, or the sheet credentials having expired, must not cost
+    you the rest of the run - the parts that did work are still worth keeping,
+    and the digest names what did not.
+    """
+    db.init(settings.db_path)
+    report = pipeline.ingest(settings)
+    errors: list[str] = []
+    enriched = 0
+
+    if enrich:
+        try:
+            _, enriched = enrich_mod.enrich(settings)
+            if enriched:
+                # A description that was empty when first gated can turn out to
+                # refuse sponsorship, so the verdict has to be revisited.
+                second = pipeline.reevaluate(settings)
+                report.eligible = second.eligible
+                report.rejected = second.rejected
+                report.scored = second.scored
+        except Exception as exc:  # noqa: BLE001 - a scheduled run reports, never crashes
+            errors.append(f"enrich failed: {exc}")
+
+    synced = 0
+    if sync and settings.sheets.spreadsheet:
+        try:
+            synced = sheets_mod.sync(settings, limit=settings.sheets.limit).pushed
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"sheet sync failed: {exc}")
+
+    digest = build_digest(settings, report, enriched=enriched, synced=synced)
+    digest.errors = errors
+    return digest
+
+
+def pull(settings: Settings, branch: str = "data") -> Path:
+    """Replace the local database with the one the scheduled run produced.
+
+    The old file is moved aside rather than deleted. Callers are expected to
+    have checked `unsynced_applications` first: the runner's copy knows nothing
+    about a status you set locally and never pushed to the sheet.
+    """
+    path = Path(settings.db_path)
+    backup = path.with_suffix(".db.backup")
+    subprocess.run(["git", "fetch", "origin", branch, "--depth", "1"], check=True)
+    blob = subprocess.run(
+        ["git", "show", f"origin/{branch}:career.db.gz"], check=True, capture_output=True
+    ).stdout
+    if path.exists():
+        path.replace(backup)
+    path.write_bytes(gzip.decompress(blob))
+    return backup
+
+
+def unsynced_applications(settings: Settings) -> list[str]:
+    """Application rows that exist locally and would be lost by a pull.
+
+    The scheduled run rebuilds everything except your application history,
+    which only it has. That history reaches the runner through the sheet, so
+    anything not yet pushed there is genuinely at risk.
+    """
+    if not Path(settings.db_path).exists():
+        return []
+    with db.connect(settings.db_path) as conn:
+        titles = {
+            row["job_id"]: f"{row['company']} - {row['title']}"
+            for row in conn.execute("SELECT job_id, company, title FROM jobs")
+        }
+        return [
+            titles.get(record.job_id, record.job_id)
+            for record in tracker.load(conn).values()
+            if record.status
+        ]
+
+
+def load_latest(settings: Settings) -> Digest | None:
+    path = Path(settings.artifacts) / "digests" / "latest.md"
+    directory = path.parent
+    if not directory.exists():
+        return None
+    files = sorted(directory.glob("20*.json"))
+    if not files:
+        return None
+    return Digest(**json.loads(files[-1].read_text()))

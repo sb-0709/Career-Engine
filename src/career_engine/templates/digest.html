@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Daily digest{% endblock %}
+{% block subtitle %}last scheduled run{% endblock %}
+{% block content %}
+
+{% if not digest %}
+  <div class="card">
+    <h2>No digest yet</h2>
+    <p class="muted">Run <code>ce daily</code>, or wait for the scheduled run.
+      Digests are written to <code>artifacts/digests/</code>.</p>
+  </div>
+{% else %}
+  <h1 style="margin:0 0 4px;font-size:22px">{{ digest.ran_at.strftime('%A %-d %B') }}</h1>
+  <p class="muted" style="margin:0 0 14px">
+    {{ digest.headline }} &middot; {{ digest.fetched }} fetched,
+    {{ digest.eligible }} eligible, {{ digest.rejected }} filtered out
+    {%- if digest.synced %}, {{ digest.synced }} rows to the sheet{% endif %}
+  </p>
+
+  {% if digest.errors %}
+    <div class="warn"><strong>The run reported errors.</strong>
+      {% for error in digest.errors %}<br>{{ error }}{% endfor %}</div>
+  {% endif %}
+
+  {% if digest.follow_ups %}
+  <div class="card">
+    <h2>Follow up</h2>
+    <ul>{% for line in digest.follow_ups %}<li>{{ line }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+
+  {% if digest.new_roles %}
+  <div class="card">
+    <h2>New since the run before</h2>
+    <table>
+      <thead><tr><th class="num">score</th><th>company</th><th>role</th>
+        <th>location</th><th class="num">coverage</th><th>resume</th></tr></thead>
+      <tbody>
+      {% for role in digest.new_roles %}
+        <tr>
+          <td class="num score">{{ role.score }}</td>
+          <td>{{ role.company }}</td>
+          <td><a href="/job/{{ role.job_id }}">{{ role.title }}</a></td>
+          <td class="muted">{{ role.location }}</td>
+          <td class="num">{{ role.coverage }}%</td>
+          <td>{{ role.variant }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  {% if digest.closed %}
+  <div class="card">
+    <h2>Gone from the board</h2>
+    <p class="muted">You had these marked and they are no longer listed.</p>
+    <ul>{% for role in digest.closed %}
+      <li class="strike">{{ role.company }} &mdash; {{ role.title }}</li>
+    {% endfor %}</ul>
+  </div>
+  {% endif %}
+
+  {% if digest.failures %}
+  <div class="card">
+    <h2>Boards that failed</h2>
+    <ul>{% for name, error in digest.failures %}
+      <li><code>{{ name }}</code>: {{ error }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+{% endif %}
+
+{% endblock %}

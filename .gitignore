@@ -11,8 +11,10 @@ dist/
 venv/
 # Never commit credentials or generated application material.
 secrets/
-# Your resumes carry a phone number and address; keep them out of git.
-resumes/
+# resumes/ is deliberately NOT ignored: the scheduled GitHub run needs them to
+# score, and this repository is private. They carry a phone number and a home
+# address, so making it public means deleting them from the history first - the
+# daily workflow refuses to run if it ever finds itself on a public repo.
 *.json.key
 service-account*.json
 .env

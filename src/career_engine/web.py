@@ -22,7 +22,7 @@ from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from . import db, store, tracker, writer
+from . import daily, db, store, tracker, writer
 from .config import DEFAULT_COMPANIES, DEFAULT_CONFIG, Settings
 from .llm import LLMError
 from .llm import build as build_provider
@@ -117,6 +117,16 @@ def create_app(
                 "statuses": [s for s in STATUSES if s],
                 "filters": {"track": track, "region": region, "status": status, "q": q},
             },
+        )
+
+    @app.get("/digest", response_class=HTMLResponse)
+    def digest(request: Request) -> Any:
+        """What the last scheduled run changed."""
+        latest = daily.load_latest(settings)
+        return TEMPLATES.TemplateResponse(
+            request,
+            "digest.html",
+            {"digest": latest, "markdown": daily.render(latest) if latest else ""},
         )
 
     @app.get("/job/{job_id}", response_class=HTMLResponse)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import date
 from pathlib import Path
 
@@ -179,6 +180,14 @@ class Settings(BaseModel):
             variant: path if path.is_absolute() else (config_path.parent / path)
             for variant, path in profile.resumes.items()
         }
+        sheets = SheetsConfig(**(data.get("sheets") or {}))
+        # A scheduled runner has no config file of its own and no home
+        # directory worth writing to, so both sheet settings can come from the
+        # environment. The file still wins locally, where it is the obvious
+        # place to look.
+        sheets.spreadsheet = sheets.spreadsheet or os.environ.get("CE_SPREADSHEET", "")
+        sheets.credentials = sheets.credentials or os.environ.get("CE_SHEETS_CREDENTIALS", "")
+
         companies: list[CompanyTarget] = []
         if companies_path.exists():
             raw = yaml.safe_load(companies_path.read_text()) or {}
@@ -187,7 +196,7 @@ class Settings(BaseModel):
         return cls(
             profile=profile,
             companies=companies,
-            sheets=SheetsConfig(**(data.get("sheets") or {})),
+            sheets=sheets,
             llm=LLMConfig(**(data.get("llm") or {})),
             db_path=Path(data.get("db_path", "career.db")),
             artifacts=Path(data.get("artifacts", "artifacts")),

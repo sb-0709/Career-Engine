@@ -1,0 +1,145 @@
+name: daily
+
+# Fetch, gate, score and publish to the sheet every morning, so the ranking is
+# fresh before you look at it. A laptop that is asleep at 06:00 skips the run;
+# a hosted runner does not, which is the whole reason this exists.
+
+on:
+  schedule:
+    # 10:00 UTC = 06:00 America/New_York in summer, 05:00 in winter. GitHub does
+    # not do timezones, and cron here is best-effort: a run can be delayed by
+    # tens of minutes at peak, which does not matter for a job board.
+    - cron: "0 10 * * *"
+  workflow_dispatch:
+    inputs:
+      sync:
+        description: "Push to the Google Sheet"
+        type: boolean
+        default: true
+
+# The database is committed at the end of a run, so two overlapping runs would
+# race on the same branch. A manual run while the scheduled one is going waits.
+concurrency:
+  group: daily
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      # This repo holds the resumes, which carry a phone number and a home
+      # address. Committing them was a deliberate choice for a private repo,
+      # so the run refuses to continue if that repo has since become public.
+      - name: Refuse to run on a public repo while resumes are committed
+        run: |
+          if [ "${{ github.event.repository.private }}" != "true" ] && \
+             ls resumes/*.docx >/dev/null 2>&1; then
+            echo "::error::This repository is public and resumes/ is committed."
+            echo "Delete resumes/ from git history before making this repo public."
+            exit 1
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e .
+
+      # The database is state and the runner is disposable, so it lives on an
+      # orphan `data` branch rather than in the working tree - keeping a large
+      # binary out of the history that carries the code.
+      #
+      # Stored gzipped, and not only to be tidy: the raw file is past GitHub's
+      # 100MB hard limit and a push of it is rejected outright. It is mostly
+      # job description text, so it compresses to about a fifth.
+      - name: Restore the database
+        run: |
+          git fetch origin data --depth 1 || echo "no data branch yet - first run"
+          if git show origin/data:career.db.gz > career.db.gz 2>/dev/null; then
+            gunzip -f career.db.gz
+            ls -lh career.db
+          else
+            echo "::notice::No stored database - this run rebuilds one from scratch."
+            rm -f career.db.gz
+          fi
+
+      # gspread wants a file, and a secret is a string. Written outside the
+      # working tree so it can never be picked up by the commit at the end.
+      - name: Write the Google credentials
+        env:
+          SHEETS_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$SHEETS_JSON" ]; then
+            echo "::notice::No GOOGLE_SERVICE_ACCOUNT secret - skipping the sheet sync."
+            exit 0
+          fi
+          mkdir -p "$HOME/.config/career-engine"
+          printf '%s' "$SHEETS_JSON" > "$HOME/.config/career-engine/service-account.json"
+          echo "CE_SHEETS_CREDENTIALS=$HOME/.config/career-engine/service-account.json" \
+            >> "$GITHUB_ENV"
+
+      - name: Daily run
+        env:
+          # The sheet URL is not secret, but keeping it here means config.yaml
+          # stays the same file locally and on the runner.
+          CE_SPREADSHEET: ${{ secrets.SPREADSHEET_URL }}
+        run: |
+          # Compared as a string on purpose. On a scheduled run `inputs.sync`
+          # is null, and GitHub's loose equality makes `null == false` true -
+          # which would silently turn the sheet sync off every morning.
+          ce daily ${{ github.event.inputs.sync == 'false' && '--no-sync' || '' }} --verbose
+        # A partial failure still produced a useful run and a digest naming what
+        # broke, so the database is saved either way and the job is marked
+        # failed afterwards.
+        continue-on-error: true
+        id: daily
+
+      - name: Digest
+        if: always()
+        run: cat artifacts/digests/latest.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: digest
+          path: artifacts/digests/
+          retention-days: 30
+
+      - name: Save the database
+        if: always()
+        run: |
+          git config user.name "career-engine"
+          git config user.email "career-engine@users.noreply.github.com"
+          if [ ! -f career.db ]; then
+            echo "::warning::No database was produced - nothing to save."
+            exit 0
+          fi
+          # Reclaim the space freed by re-gating before measuring it.
+          python -c "import sqlite3; sqlite3.connect('career.db').execute('VACUUM')"
+          gzip -9 -c career.db > career.db.gz
+          size=$(stat -c%s career.db.gz)
+          echo "database: $(du -h career.db | cut -f1) raw, $(du -h career.db.gz | cut -f1) stored"
+          if [ "$size" -gt 99000000 ]; then
+            echo "::error::Compressed database is ${size}B, past GitHub's 100MB limit."
+            exit 1
+          fi
+          # An orphan branch with a single commit: the history of a binary this
+          # size is worth nothing and would grow the clone without bound.
+          git checkout --orphan data-new
+          git rm -rq --cached . || true
+          cp artifacts/digests/latest.md digest.md 2>/dev/null || true
+          git add -f career.db.gz digest.md
+          git commit -qm "data: $(date -u +%Y-%m-%d)"
+          git push -f origin data-new:data
+
+      - name: Fail if the run reported errors
+        if: steps.daily.outcome == 'failure'
+        run: |
+          echo "::error::The daily run reported errors - see the digest above."
+          exit 1
