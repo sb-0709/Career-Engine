@@ -71,17 +71,17 @@ def job_rows(
 ) -> list[list[str]]:
     """The generated half of every row, best-scoring first.
 
-    Capped at `limit`: a sheet of 1,553 rows is as unusable as the raw
-    database, and anything below the cut can be surfaced by re-running after
-    you have worked through the top. Anything you have already touched is kept
-    regardless of where it now ranks - losing an applied-to row would lose the
-    application.
+    `limit` of 0 or less publishes every eligible role, which is the right
+    setting if the sheet is your system of record rather than a shortlist -
+    Sheets copes with a few thousand rows comfortably. Anything you have
+    already touched is kept regardless of where it now ranks: losing an
+    applied-to row would lose the application.
     """
     known = set(settings.profile.known_skills)
     rows: list[list[str]] = []
     for i, row in enumerate(db.eligible_jobs(conn)):
         job_id = row["job_id"]
-        if i >= limit and job_id not in apps:
+        if limit > 0 and i >= limit and job_id not in apps:
             continue
         missing = json.loads(row["missing"] or "[]")
         reword = [s for s in missing if s in known]
@@ -182,6 +182,9 @@ class Worksheet(Protocol):
     def clear(self) -> None: ...
     def update(self, values: list[list[Any]], range_name: str) -> Any: ...
     def freeze(self, rows: int = 0, cols: int = 0) -> Any: ...
+    def resize(self, rows: int | None = None, cols: int | None = None) -> Any: ...
+    @property
+    def row_count(self) -> int: ...
 
 
 def reconcile(
@@ -239,6 +242,12 @@ def _tab(book: Any, title: str, rows: int, cols: int) -> Worksheet:
 
 
 def _write(sheet: Worksheet, grid: list[list[str]]) -> None:
+    # A sheet is created with 1,000 rows and writing past that is rejected
+    # outright, so publishing the full list has to grow the grid first. Only
+    # ever grown: shrinking would delete rows below the fold.
+    needed = len(grid) + 50
+    if getattr(sheet, "row_count", 0) < needed:
+        sheet.resize(rows=needed)
     sheet.clear()
     sheet.update(grid, "A1")
     sheet.freeze(rows=1)
@@ -247,7 +256,7 @@ def _write(sheet: Worksheet, grid: list[list[str]]) -> None:
 def sync(settings: Settings, limit: int = 300) -> SyncReport:
     """Two-way sync: your edits down, the ranked list up."""
     book = open_sheet(settings)
-    jobs = _tab(book, JOBS_TAB, limit + 10, len(HEADER))
+    jobs = _tab(book, JOBS_TAB, (limit if limit > 0 else 2000) + 10, len(HEADER))
     with db.connect(settings.db_path) as conn:
         grid, report = reconcile(conn, settings, jobs.get_all_values(), limit=limit)
         _write(jobs, grid)

@@ -154,7 +154,16 @@ application. Three rules protect that:
   down the ranking
 
 Columns are located by name, so reordering or inserting one in the sheet is
-safe. Setup:
+safe.
+
+`sheets.limit` is how many rows to publish, best first. **0 publishes every
+eligible role** - 1,679 today - which is the right setting if the sheet is
+where you track everything rather than a shortlist of the top few hundred. A
+sheet is created with 1,000 rows and a write past that edge is rejected rather
+than growing it, so the sync now resizes the grid first; it only ever grows it,
+since shrinking would delete the rows below.
+
+Setup:
 
 1. create a Google Cloud project, enable the Sheets and Drive APIs
 2. create a service account, download a JSON key, keep it outside this repo
@@ -330,7 +339,7 @@ local server via `llm.base_url`. Keys come from the environment or a gitignored
 ## Tests
 
 ```bash
-python -m pytest   # 237 tests, no network access required
+python -m pytest   # 241 tests, no network access required
 ruff check .
 ```
 

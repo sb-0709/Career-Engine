@@ -341,6 +341,16 @@ def test_pruning_can_be_turned_off(settings, monkeypatch):
     assert description_of(settings, job.job_id) == job.description
 
 
+def test_the_run_reports_each_stage_as_it_starts(settings, monkeypatch):
+    """Silence for eight minutes is indistinguishable from a hang."""
+    monkeypatch.setattr(daily.pipeline, "ingest", lambda s: RunReport(fetched=10))
+    monkeypatch.setattr(daily.enrich_mod, "enrich", lambda s: (0, 0))
+    steps: list[str] = []
+    daily.run(settings, sync=False, on_step=steps.append)
+    assert any("fetching" in step for step in steps)
+    assert any("descriptions" in step for step in steps)
+
+
 def test_the_sheet_url_can_come_from_the_environment(tmp_path, monkeypatch):
     """The runner has no config file of its own."""
     monkeypatch.setenv("CE_SPREADSHEET", "https://docs.google.com/spreadsheets/d/xyz")

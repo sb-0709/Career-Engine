@@ -13,6 +13,7 @@ import gzip
 import json
 import sqlite3
 import subprocess
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -229,7 +230,11 @@ def save(settings: Settings, digest: Digest) -> Path:
 
 
 def run(
-    settings: Settings, enrich: bool = True, sync: bool = True, prune_after: bool = True
+    settings: Settings,
+    enrich: bool = True,
+    sync: bool = True,
+    prune_after: bool = True,
+    on_step: Callable[[str], None] = lambda _: None,
 ) -> Digest:
     """Ingest, enrich, score, sync. Returns the digest; never raises for a
     partial failure.
@@ -237,18 +242,26 @@ def run(
     A board being down, or the sheet credentials having expired, must not cost
     you the rest of the run - the parts that did work are still worth keeping,
     and the digest names what did not.
+
+    `on_step` is called before each stage. The whole run takes minutes, most of
+    it waiting on other people's servers, and a command that prints nothing for
+    that long is indistinguishable from one that has hung.
     """
     db.init(settings.db_path)
+    on_step(f"fetching {len(settings.companies)} boards")
     report = pipeline.ingest(settings)
+    on_step(f"{report.fetched} fetched, {report.eligible} eligible")
     errors: list[str] = []
     enriched = 0
 
     if enrich:
         try:
+            on_step("fetching missing descriptions")
             _, enriched = enrich_mod.enrich(settings)
             if enriched:
                 # A description that was empty when first gated can turn out to
                 # refuse sponsorship, so the verdict has to be revisited.
+                on_step(f"{enriched} descriptions fetched, re-gating")
                 second = pipeline.reevaluate(settings)
                 report.eligible = second.eligible
                 report.rejected = second.rejected
@@ -259,6 +272,7 @@ def run(
     synced = 0
     if sync and settings.sheets.spreadsheet:
         try:
+            on_step("syncing the sheet")
             synced = sheets_mod.sync(settings, limit=settings.sheets.limit).pushed
         except Exception as exc:  # noqa: BLE001
             errors.append(f"sheet sync failed: {exc}")
@@ -269,6 +283,7 @@ def run(
     # the sheet already has what it needs from them.
     if prune_after:
         try:
+            on_step("reclaiming space")
             digest.pruned = prune(settings).freed
         except Exception as exc:
             errors.append(f"prune failed: {exc}")

@@ -144,6 +144,56 @@ def test_a_touched_row_is_kept_even_when_it_falls_below_the_cut(tmp_path):
     assert ids[1] not in published
 
 
+def test_a_limit_of_zero_publishes_every_eligible_role(tmp_path):
+    """The sheet as system of record, not shortlist."""
+    conf, ids = seed(tmp_path, count=3)
+    with db.connect(conf.db_path) as conn:
+        grid, report = sheets.reconcile(conn, conf, [], limit=0)
+    assert report.pushed == 3
+    assert set(ids) == {row[0] for row in grid[1:]}
+
+
+class FakeSheet:
+    """Enough of a worksheet to see whether the grid was grown."""
+
+    def __init__(self, rows: int = 1000):
+        self.row_count = rows
+        self.written: list[list[str]] = []
+        self.resized_to: int | None = None
+
+    def get_all_values(self):
+        return []
+
+    def clear(self):
+        self.written = []
+
+    def update(self, values, range_name):
+        # Sheets rejects a write past the grid's edge instead of growing it.
+        if len(values) > self.row_count:
+            raise RuntimeError("exceeds grid limits")
+        self.written = values
+
+    def freeze(self, rows=0, cols=0):
+        pass
+
+    def resize(self, rows=None, cols=None):
+        self.row_count = rows
+
+
+def test_publishing_more_rows_than_the_sheet_has_grows_it_first(tmp_path):
+    """A new sheet is 1,000 rows and a write past that is rejected outright."""
+    sheet = FakeSheet(rows=1000)
+    sheets._write(sheet, [["header"]] + [["row"] for _ in range(1500)])
+    assert sheet.row_count >= 1501
+    assert len(sheet.written) == 1501
+
+
+def test_a_sheet_that_is_already_big_enough_is_left_alone(tmp_path):
+    sheet = FakeSheet(rows=5000)
+    sheets._write(sheet, [["header"], ["row"]])
+    assert sheet.row_count == 5000
+
+
 def test_columns_are_located_by_name_not_position(tmp_path):
     """Reordering columns in the sheet must not corrupt the read."""
     order = ["notes", "job id", "status", "resume used", "applied on", "deadline", "follow up",

@@ -674,7 +674,13 @@ def daily(
     logging.basicConfig(level=logging.INFO if verbose else logging.WARNING, format="%(message)s")
     settings = _settings(config, companies)
     digest = daily_mod.run(
-        settings, enrich=not no_enrich, sync=not no_sync, prune_after=not no_prune
+        settings,
+        enrich=not no_enrich,
+        sync=not no_sync,
+        prune_after=not no_prune,
+        # The run takes minutes, nearly all of it waiting on other people's
+        # servers. Silence for that long reads as a hang.
+        on_step=lambda step: console.print(f"[dim]{escape(step)}...[/dim]"),
     )
     path = daily_mod.save(settings, digest)
     console.print(daily_mod.render(digest))
