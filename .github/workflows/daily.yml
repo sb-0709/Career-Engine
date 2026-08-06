@@ -75,12 +75,27 @@ jobs:
         env:
           SHEETS_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT }}
         run: |
+          # Fail here rather than ten minutes later at the sync: the run would
+          # otherwise fetch every board before discovering it cannot publish.
           if [ -z "$SHEETS_JSON" ]; then
-            echo "::notice::No GOOGLE_SERVICE_ACCOUNT secret - skipping the sheet sync."
-            exit 0
+            echo "::error::GOOGLE_SERVICE_ACCOUNT secret is not set. Add it under"
+            echo "Settings > Secrets and variables > Actions, or run the workflow"
+            echo "manually with 'Push to the Google Sheet' unticked."
+            [ "${{ github.event.inputs.sync }}" = "false" ] && exit 0
+            exit 1
+          fi
+          if [ -z "${{ secrets.SPREADSHEET_URL }}" ]; then
+            echo "::error::SPREADSHEET_URL secret is not set."
+            exit 1
           fi
           mkdir -p "$HOME/.config/career-engine"
           printf '%s' "$SHEETS_JSON" > "$HOME/.config/career-engine/service-account.json"
+          # A half-pasted key is a common and otherwise baffling failure. This
+          # checks the shape without ever printing the contents.
+          python -c "import json,sys; d=json.load(open(sys.argv[1])); \
+            sys.exit(0 if d.get('client_email') and d.get('private_key') else 1)" \
+            "$HOME/.config/career-engine/service-account.json" \
+            || { echo "::error::GOOGLE_SERVICE_ACCOUNT is not a complete service-account JSON."; exit 1; }
           echo "CE_SHEETS_CREDENTIALS=$HOME/.config/career-engine/service-account.json" \
             >> "$GITHUB_ENV"
 

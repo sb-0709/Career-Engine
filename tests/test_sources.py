@@ -9,6 +9,7 @@ from career_engine.config import CompanyTarget, Profile
 from career_engine.filters import detect_tracks, evaluate
 from career_engine.models import JobPosting, RejectionReason, Source
 from career_engine.sources import workday as workday_mod
+from career_engine.sources.base import gather_targets
 from career_engine.sources.github_list import GithubListSource, build_description
 from career_engine.sources.greenhouse import GreenhouseSource, strip_html
 from career_engine.sources.lever import LeverSource
@@ -405,3 +406,79 @@ async def test_workday_gives_up_after_persistent_rate_limiting(monkeypatch):
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         with pytest.raises(httpx.HTTPStatusError):
             await WorkdaySource().fetch(client, target)
+
+
+class FlakyBoard:
+    """429s on the first call for a named company, succeeds on the retry."""
+
+    def __init__(self, fails: set[str]):
+        self.fails = fails
+        self.calls: list[str] = []
+
+    async def fetch(self, client, target):
+        self.calls.append(target.name)
+        if target.name in self.fails:
+            self.fails.discard(target.name)
+            raise httpx.HTTPStatusError(
+                "Client error '429 Too Many Requests'", request=None, response=None
+            )
+        return [
+            JobPosting(
+                job_id=target.name,
+                source=Source.GREENHOUSE,
+                company=target.name,
+                title="Engineer",
+                apply_url=f"https://example.com/{target.name}",
+            )
+        ]
+
+
+def _targets(*names):
+    return [
+        CompanyTarget(name=n, source=Source.GREENHOUSE, slug=n, region="us") for n in names
+    ]
+
+
+def test_a_rate_limited_board_is_retried_once_and_recovered():
+    """A 429 must not silently cost a whole employer for the day."""
+    board = FlakyBoard(fails={"NVIDIA"})
+    postings, failures = asyncio.run(
+        gather_targets({Source.GREENHOUSE: board}, _targets("NVIDIA", "Stripe"), retry_pause=0)
+    )
+    assert failures == []
+    assert {p.company for p in postings} == {"NVIDIA", "Stripe"}
+    assert board.calls.count("NVIDIA") == 2
+
+
+def test_a_board_that_is_still_limited_is_reported_not_lost():
+    board = FlakyBoard(fails=set())
+
+    class Always(FlakyBoard):
+        async def fetch(self, client, target):
+            raise httpx.HTTPStatusError("429 Too Many Requests", request=None, response=None)
+
+    postings, failures = asyncio.run(
+        gather_targets({Source.GREENHOUSE: Always(set())}, _targets("Micron"), retry_pause=0)
+    )
+    assert postings == []
+    assert len(failures) == 1 and "429" in failures[0][1]
+    assert board.calls == []
+
+
+def test_a_404_is_not_retried():
+    """A wrong slug will still be wrong in thirty seconds."""
+
+    class Missing:
+        def __init__(self):
+            self.calls = 0
+
+        async def fetch(self, client, target):
+            self.calls += 1
+            raise httpx.HTTPStatusError("404 Not Found", request=None, response=None)
+
+    board = Missing()
+    _, failures = asyncio.run(
+        gather_targets({Source.GREENHOUSE: board}, _targets("Gone"), retry_pause=0)
+    )
+    assert board.calls == 1
+    assert len(failures) == 1

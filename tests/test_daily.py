@@ -358,8 +358,27 @@ def test_the_sheet_url_can_come_from_the_environment(tmp_path, monkeypatch):
     assert loaded.sheets.spreadsheet.endswith("xyz")
 
 
-def test_the_config_file_wins_over_the_environment(tmp_path, monkeypatch):
+def test_the_environment_overrides_the_committed_credentials_path(tmp_path, monkeypatch):
+    """`config.yaml` describes a laptop; the runner's own path has to win.
+
+    Deferring to the file made the scheduled run look for the key at a path
+    that only exists on the laptop, and fail after ten minutes of fetching.
+    """
+    config = tmp_path / "config.yaml"
+    config.write_text("sheets:\n  credentials: ~/.config/career-engine/key.json\n")
+    monkeypatch.setenv("CE_SHEETS_CREDENTIALS", "/runner/key.json")
+    loaded = Settings.load(config, tmp_path / "missing.yaml")
+    assert loaded.sheets.credentials == "/runner/key.json"
+
+
+def test_the_environment_wins_over_the_config_file(tmp_path, monkeypatch):
+    """Reversed deliberately: this precedence broke the first scheduled run.
+
+    `config.yaml` is committed, so what it says is true of the laptop that
+    wrote it. Only the environment knows where the runner put the key.
+    """
     config = tmp_path / "config.yaml"
     config.write_text("sheets:\n  spreadsheet: from-the-file\n")
     monkeypatch.setenv("CE_SPREADSHEET", "from-the-environment")
-    assert Settings.load(config, tmp_path / "none.yaml").sheets.spreadsheet == "from-the-file"
+    loaded = Settings.load(config, tmp_path / "none.yaml")
+    assert loaded.sheets.spreadsheet == "from-the-environment"

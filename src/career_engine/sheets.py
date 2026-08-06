@@ -14,6 +14,7 @@ against your live sheet.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from datetime import date, datetime
 from pathlib import Path
@@ -228,7 +229,12 @@ def open_sheet(settings: Settings) -> Any:
         )
     path = Path(sheets.credentials).expanduser()
     if not path.exists():
-        raise RuntimeError(f"service-account key not found at {path}")
+        from_env = bool(os.environ.get("CE_SHEETS_CREDENTIALS"))
+        source = "CE_SHEETS_CREDENTIALS" if from_env else "config.yaml"
+        raise RuntimeError(
+            f"service-account key not found at {path} (path came from {source})"
+            " - on a GitHub runner this means the GOOGLE_SERVICE_ACCOUNT secret is missing"
+        )
     client = gspread.service_account(filename=str(path))
     key = sheets.spreadsheet
     return client.open_by_url(key) if key.startswith("http") else client.open_by_key(key)

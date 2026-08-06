@@ -173,6 +173,14 @@ Setup:
 The key is referenced by path and never committed; `.gitignore` covers the
 usual filenames as a second line of defence.
 
+`CE_SHEETS_CREDENTIALS` and `CE_SPREADSHEET` **override** `config.yaml`. That
+precedence is deliberate and was learned the hard way: `config.yaml` is
+committed, so the path in it is true of the laptop that wrote it, and the first
+scheduled run spent ten minutes fetching every board before failing on a key
+path that only existed on that laptop. Only the environment knows where the
+runner put the key, so the workflow now also checks for both secrets up front
+and fails in the first ten seconds if either is missing.
+
 ## Configuration
 
 `config.yaml` is your search profile - graduation date, maximum years of
@@ -230,6 +238,12 @@ Nothing in it aborts the run. A board timing out or an expired sheet
 credential is recorded in the digest and the rest still happens, because a
 scheduled run that throws away four good minutes of work over one bad board is
 worse than useless.
+
+**A rate-limited board is retried once, thirty seconds later.** GitHub's
+runners share a much-used IP range, so Workday tenants answer 429 far more
+readily there than from a laptop - the first scheduled run lost NVIDIA, Micron
+and Mastercard for the day to a burst of our own making. Only 429s are retried;
+a 404 is a wrong slug and will still be wrong in thirty seconds.
 
 Two judgement calls in what it reports:
 
@@ -339,7 +353,7 @@ local server via `llm.base_url`. Keys come from the environment or a gitignored
 ## Tests
 
 ```bash
-python -m pytest   # 241 tests, no network access required
+python -m pytest   # 245 tests, no network access required
 ruff check .
 ```
 

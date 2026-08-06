@@ -181,12 +181,12 @@ class Settings(BaseModel):
             for variant, path in profile.resumes.items()
         }
         sheets = SheetsConfig(**(data.get("sheets") or {}))
-        # A scheduled runner has no config file of its own and no home
-        # directory worth writing to, so both sheet settings can come from the
-        # environment. The file still wins locally, where it is the obvious
-        # place to look.
-        sheets.spreadsheet = sheets.spreadsheet or os.environ.get("CE_SPREADSHEET", "")
-        sheets.credentials = sheets.credentials or os.environ.get("CE_SHEETS_CREDENTIALS", "")
+        # The environment wins over the file for both of these. `config.yaml`
+        # is committed, so the path in it describes *your laptop* - a scheduled
+        # runner that deferred to it would look for the key somewhere that only
+        # exists on your machine and fail after ten minutes of fetching.
+        sheets.spreadsheet = os.environ.get("CE_SPREADSHEET") or sheets.spreadsheet
+        sheets.credentials = os.environ.get("CE_SHEETS_CREDENTIALS") or sheets.credentials
 
         companies: list[CompanyTarget] = []
         if companies_path.exists():
