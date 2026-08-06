@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block title %}{{ job.company }} - {{ job.title }}{% endblock %}
+{% block subtitle %}{{ job.company }}{% endblock %}
+{% block content %}
+
+{% if request.query_params.get('error') %}
+  <div class="warn">{{ request.query_params.get('error') }}</div>
+{% endif %}
+
+<h1 style="margin:0 0 4px;font-size:22px">{{ job.title }}</h1>
+<p class="muted" style="margin:0 0 14px">
+  {{ job.company }} &middot; {{ job.location }} &middot; {{ job.region }}
+  {% if job.posted %}&middot; posted {{ job.posted }}{% endif %}
+  &middot; <a href="{{ job.apply_url }}" target="_blank" rel="noopener">apply &rarr;</a>
+</p>
+
+<div class="card">
+  <div class="row">
+    <strong>score {{ job.score }}</strong>
+    <span>coverage {{ job.coverage }}%{% if job.thin %}<span class="muted" title="too few
+      stated requirements to be confident">?</span>{% endif %}</span>
+    <span>send the <strong>{{ job.variant }}</strong> resume</span>
+  </div>
+  {% if job.reword %}
+    <p style="margin:10px 0 0"><strong>Add to your resume</strong> &mdash; you have these,
+      the resume does not say so:<br>
+      {% for s in job.reword %}<span class="pill">{{ s }}</span>{% endfor %}</p>
+  {% endif %}
+  {% if job.missing %}
+    <p style="margin:10px 0 0"><strong>Genuinely missing</strong>:<br>
+      {% for s in job.missing %}<span class="pill">{{ s }}</span>{% endfor %}</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Generate</h2>
+  <div class="row">
+    {% for kind, label in [('tailor', 'Tailoring advice'), ('cover', 'Cover letter'),
+                           ('recruiter', 'Recruiter email')] %}
+    <form method="post" action="/job/{{ job.job_id }}/generate" data-slow>
+      <input type="hidden" name="kind" value="{{ kind }}">
+      <button type="submit" class="primary">
+        {% if kind in drafts %}Regenerate {{ label|lower }}{% else %}{{ label }}{% endif %}
+      </button>
+    </form>
+    {% endfor %}
+  </div>
+  <form method="post" action="/job/{{ job.job_id }}/generate" data-slow
+        class="row" style="margin-top:10px">
+    <input type="hidden" name="kind" value="referral">
+    <input type="text" name="contact" placeholder="who you are asking (optional)">
+    <input type="text" name="relationship" placeholder="how you know them"
+           value="a former colleague">
+    <button type="submit">Referral message</button>
+  </form>
+  <p class="muted" style="margin:10px 0 0;font-size:13px">
+    Drafts only &mdash; nothing is ever sent. Each is also written to
+    <code>artifacts/</code> and kept, so revisiting this page costs no API quota.
+  </p>
+</div>
+
+{% if tailoring %}
+<div class="card" id="tailor">
+  <h2>Tailoring advice</h2>
+  <p>{{ tailoring.summary }}</p>
+  {% if tailoring.emphasise %}
+    <p><strong>Lead with</strong></p>
+    <ul>{% for item in tailoring.emphasise %}<li>{{ item }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% for edit in tailoring.bullets %}
+    <p class="muted" style="margin-bottom:2px">{{ edit.original }}</p>
+    <p style="margin-top:0">
+      &rarr; {{ edit.rewritten }}
+      {% if edit.check.unsupported_skills or edit.check.unsupported_numbers %}
+        <br><span class="warn" style="display:inline-block;margin-top:6px">
+          unverified &mdash;
+          {% if edit.check.unsupported_skills %}
+            skills not in your resume: {{ edit.check.unsupported_skills|join(', ') }}.
+          {% endif %}
+          {% if edit.check.unsupported_numbers %}
+            figures not in your resume: {{ edit.check.unsupported_numbers|join(', ') }}.
+          {% endif %}
+        </span>
+      {% endif %}
+      {% if edit.reason %}<br><span class="muted">{{ edit.reason }}</span>{% endif %}
+    </p>
+  {% endfor %}
+  {% if tailoring.add_keywords %}
+    <p><strong>Keywords to work in:</strong> {{ tailoring.add_keywords|join(', ') }}</p>
+  {% endif %}
+  {% if tailoring.honest_gaps %}
+    <p><strong>Cannot be claimed from this resume</strong></p>
+    <ul>{% for g in tailoring.honest_gaps %}<li>{{ g }}</li>{% endfor %}</ul>
+  {% endif %}
+</div>
+{% endif %}
+
+{% for kind in ['cover', 'recruiter', 'referral'] %}
+{% if kind in drafts %}
+{% set draft = drafts[kind] %}
+<div class="card" id="{{ kind }}">
+  <div class="row" style="justify-content:space-between">
+    <h2 style="margin:0">{{ {'cover': 'Cover letter', 'recruiter': 'Recruiter email',
+                             'referral': 'Referral message'}[kind] }}</h2>
+    <button onclick="copy('{{ kind }}-body', this)">copy</button>
+  </div>
+  {% if draft.flagged %}
+    <div class="warn">
+      <strong>Unverified claims &mdash; check before sending.</strong>
+      {% set check = draft.payload.get('check', {}) %}
+      {% if check.get('unsupported_skills') %}
+        <br>skills not in your resume: {{ check['unsupported_skills']|join(', ') }}
+      {% endif %}
+      {% if check.get('unsupported_numbers') %}
+        <br>figures not in your resume: {{ check['unsupported_numbers']|join(', ') }}
+      {% endif %}
+    </div>
+  {% else %}
+    <p class="ok">Checked &mdash; every claim is backed by your resume.</p>
+  {% endif %}
+  <p class="muted" style="margin:6px 0"><strong>Subject:</strong> {{ draft.subject }}</p>
+  <pre class="draft" id="{{ kind }}-body">{{ draft.body }}</pre>
+  <p class="muted" style="font-size:12px">{{ draft.model }} &middot;
+    {{ draft.created_at.strftime('%Y-%m-%d %H:%M') }}</p>
+</div>
+{% endif %}
+{% endfor %}
+
+<div class="card">
+  <h2>Track</h2>
+  <form method="post" action="/job/{{ job.job_id }}/status" class="row">
+    <select name="status">
+      {% for s in statuses %}
+      <option value="{{ s }}" {% if application.status == s %}selected{% endif %}>
+        {{ s or '(none)' }}</option>
+      {% endfor %}
+    </select>
+    <input type="text" name="contact" placeholder="contact"
+           value="{{ application.contact }}">
+    <input type="date" name="deadline" value="{{ application.deadline or '' }}"
+           title="deadline">
+    <input type="date" name="follow_up" value="{{ application.follow_up_on or '' }}"
+           title="follow up on">
+    <input type="text" name="notes" placeholder="notes" value="{{ application.notes }}"
+           style="flex:1;min-width:200px">
+    <button type="submit">save</button>
+  </form>
+  <p class="muted" style="font-size:13px;margin:8px 0 0">
+    Same store the sheet syncs with. A status cannot move backwards.
+  </p>
+</div>
+
+<details class="card">
+  <summary>Job description</summary>
+  <pre class="draft" style="border:0;padding:12px 0">{{ description }}</pre>
+</details>
+
+{% endblock %}

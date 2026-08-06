@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
 
-from . import tracker
+from . import store, tracker
 from .models import Eligibility, JobPosting, Region, Source, Track, Verdict
 from .scoring import Score
 
@@ -105,6 +105,8 @@ def init(path: Path) -> None:
         # Application state lives alongside, but is owned by tracker.py: it is
         # the one table ingestion must never write to.
         conn.executescript(tracker.SCHEMA)
+        # Generated drafts: paid for with API quota, so they outlive a re-ingest.
+        conn.executescript(store.SCHEMA)
         for table, column, spec in MIGRATIONS:
             existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
             if column not in existing:

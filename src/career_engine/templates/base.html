@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Career Engine{% endblock %}</title>
+<style>
+  :root {
+    --ink: #16181d; --dim: #6b7280; --line: #e5e7eb; --bg: #fbfbfc;
+    --good: #0f7b3f; --warn: #92400e; --warn-bg: #fef6e7; --link: #1a56db;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 1180px; margin: 0 auto; padding: 24px 20px 80px; }
+  a { color: var(--link); }
+  header.top {
+    border-bottom: 1px solid var(--line); background: #fff; padding: 14px 20px;
+  }
+  header.top .inner {
+    max-width: 1180px; margin: 0 auto; display: flex; gap: 16px; align-items: baseline;
+  }
+  header.top strong { font-size: 16px; }
+  header.top span { color: var(--dim); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); }
+  tbody tr:hover { background: #f6f8ff; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .score { font-weight: 600; }
+  .pill {
+    display: inline-block; padding: 1px 7px; border-radius: 999px;
+    background: #eef1f6; color: #374151; font-size: 11px; margin-right: 3px;
+  }
+  .muted { color: var(--dim); }
+  .warn {
+    background: var(--warn-bg); border: 1px solid #f3d9a5; color: var(--warn);
+    padding: 10px 12px; border-radius: 6px; margin: 12px 0;
+  }
+  .ok { color: var(--good); font-size: 13px; }
+  .card {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 16px 18px; margin: 16px 0;
+  }
+  .card h2 { margin: 0 0 10px; font-size: 15px; }
+  form.filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  select, input[type=text], input[type=date], textarea {
+    font: inherit; padding: 6px 8px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff;
+  }
+  textarea { width: 100%; }
+  button {
+    font: inherit; padding: 7px 13px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; cursor: pointer;
+  }
+  button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  button:hover { border-color: var(--dim); }
+  pre.draft {
+    white-space: pre-wrap; font: inherit; background: #fff;
+    border: 1px solid var(--line); border-radius: 6px; padding: 14px; margin: 0;
+  }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .strike { color: var(--dim); text-decoration: line-through; }
+</style>
+</head>
+<body>
+<header class="top"><div class="inner">
+  <strong><a href="/" style="color:inherit;text-decoration:none">Career Engine</a></strong>
+  <span>{% block subtitle %}{% endblock %}</span>
+</div></header>
+<main>{% block content %}{% endblock %}</main>
+<script>
+function copy(id, button) {
+  navigator.clipboard.writeText(document.getElementById(id).innerText);
+  const was = button.textContent;
+  button.textContent = 'copied';
+  setTimeout(() => { button.textContent = was; }, 1200);
+}
+// Generation takes a few seconds; without this the button looks broken and
+// gets clicked twice, which spends the quota twice.
+document.addEventListener('submit', e => {
+  const b = e.target.querySelector('button[type=submit]');
+  if (b && e.target.dataset.slow !== undefined) { b.disabled = true; b.textContent = 'writing...'; }
+});
+</script>
+</body>
+</html>

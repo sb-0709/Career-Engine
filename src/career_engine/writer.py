@@ -25,7 +25,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from . import db
+from . import db, store
 from . import skills as skills_mod
 from .config import Settings
 from .llm import Provider, complete_json
@@ -319,6 +319,81 @@ def referral_message(
         job,
         resume,
         known,
+    )
+
+
+def generate(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    provider: Provider,
+    job: JobPosting,
+    resume: Resume,
+    score: Score | None,
+    kind: str,
+    contact: str = "",
+    relationship: str = "a former colleague",
+) -> store.Generation:
+    """Produce one artifact and persist it.
+
+    One entry point for both the CLI and the web app, so a draft made in the
+    browser is the same object `ce write` produces, and neither can drift into
+    skipping the verification step.
+    """
+    known = set(settings.profile.known_skills)
+    graduation = settings.profile.graduation.strftime("%B %Y")
+
+    if kind == "tailor":
+        if score is None:
+            raise LookupError("this posting has not been scored yet - run `ce score`")
+        advice = tailor(provider, job, resume, score, known)
+        result = store.Generation(
+            job_id=job.job_id,
+            kind=kind,
+            payload=advice.model_dump(),
+            flagged=bool(advice.flagged),
+            model=getattr(provider, "model", ""),
+        )
+    elif kind == "cover":
+        result = _stored(job, kind, cover_letter(provider, job, resume, known), provider)
+    elif kind == "recruiter":
+        result = _stored(
+            job, kind, recruiter_email(provider, job, resume, known, graduation), provider
+        )
+    elif kind == "referral":
+        result = _stored(
+            job,
+            kind,
+            referral_message(provider, job, resume, known, contact, relationship),
+            provider,
+        )
+    else:
+        raise ValueError(f"unknown kind {kind!r} - one of: {', '.join(store.KINDS)}")
+
+    store.save(conn, result)
+    if result.body:
+        save_draft(settings, job, Draft(kind=kind, job_id=job.job_id, **_draft_fields(result)))
+    return result
+
+
+def _draft_fields(generation: store.Generation) -> dict:
+    return {
+        "subject": generation.subject,
+        "body": generation.body,
+        "check": Check(**generation.payload.get("check", {})),
+    }
+
+
+def _stored(
+    job: JobPosting, kind: str, draft: Draft, provider: Provider
+) -> store.Generation:
+    return store.Generation(
+        job_id=job.job_id,
+        kind=kind,
+        subject=draft.subject,
+        body=draft.body,
+        payload={"check": draft.check.model_dump()},
+        flagged=not draft.check.clean,
+        model=getattr(provider, "model", ""),
     )
 
 

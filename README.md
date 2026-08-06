@@ -22,6 +22,7 @@ writing stage an LLM key.
 | 2 | Resume scoring, ATS keyword coverage, gap analysis | done |
 | 3 | Google Sheets tracker, two-way sync, follow-ups | done |
 | 4 | LLM tailoring advice, cover letters, recruiter and referral emails | done |
+| 5 | Local web app: browse, generate and track in a browser | done |
 
 ## Quick start
 
@@ -41,6 +42,7 @@ ce tailor 3f9a2b41 # how to re-cut your resume for one posting
 ce write 3f9a2b41 --kind cover      # cover letter, saved as a draft
 ce write 3f9a2b41 --kind recruiter  # cold email to a recruiter
 ce write 3f9a2b41 --kind referral --contact Priya
+ce serve           # the local web app: browse, draft, and track in a browser
 ```
 
 A representative run over the 37 boards in `companies.yaml`:
@@ -188,6 +190,21 @@ coverage is a company-list problem rather than a filter one: `home` returns
 little because few of these employers post India roles, and fixing that means
 adding companies that hire there.
 
+## The web app
+
+`ce serve` opens `http://127.0.0.1:8000`: the ranked list with filters for
+track, region, status and free text, and a page per role carrying the score,
+the two kinds of skill gap, one button per artifact, and the tracker fields.
+
+It binds localhost and has no authentication, deliberately - it serves your
+resume, your notes and your application history, so it is not something to
+expose. Everything it does goes through the same functions the CLI calls, so
+the browser cannot take a shortcut past the verification step.
+
+Generated drafts are stored in the database as well as written to
+`artifacts/`, and revisiting a page shows the stored one rather than spending
+API quota again. Regenerating is an explicit click.
+
 ## The writing stage
 
 The failure mode of a model on a resume is not bad prose, it is a confident
@@ -231,7 +248,7 @@ local server via `llm.base_url`. Keys come from the environment or a gitignored
 ## Tests
 
 ```bash
-python -m pytest   # 193 tests, no network access required
+python -m pytest   # 209 tests, no network access required
 ruff check .
 ```
 

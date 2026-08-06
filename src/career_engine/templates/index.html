@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block subtitle %}{{ total }} eligible roles, best fit first{% endblock %}
+{% block content %}
+
+<form class="filters" method="get">
+  <input type="text" name="q" value="{{ filters.q }}" placeholder="company or title">
+  <select name="track">
+    <option value="">any track</option>
+    {% for t in tracks %}
+    <option value="{{ t }}" {% if filters.track == t %}selected{% endif %}>{{ t }}</option>
+    {% endfor %}
+  </select>
+  <select name="region">
+    <option value="">any region</option>
+    {% for r in regions %}
+    <option value="{{ r }}" {% if filters.region == r %}selected{% endif %}>{{ r }}</option>
+    {% endfor %}
+  </select>
+  <select name="status">
+    <option value="">any status</option>
+    {% for s in statuses %}
+    <option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s }}</option>
+    {% endfor %}
+  </select>
+  <button type="submit">filter</button>
+</form>
+
+<table>
+  <thead><tr>
+    <th class="num">score</th><th>company</th><th>role</th><th>location</th>
+    <th class="num">coverage</th><th>resume</th><th>gaps</th><th>status</th>
+  </tr></thead>
+  <tbody>
+  {% for job in jobs %}
+    <tr>
+      <td class="num score">{{ job.score }}</td>
+      <td>{{ job.company }}</td>
+      <td>
+        <a href="/job/{{ job.job_id }}">{{ job.title }}</a>
+        {% if job.drafted %}<span class="pill">drafted</span>{% endif %}
+      </td>
+      <td class="muted">{{ job.location }}</td>
+      <td class="num">{{ job.coverage }}%{% if job.thin %}<span class="muted"
+        title="the posting stated too few requirements to be sure">?</span>{% endif %}</td>
+      <td>{{ job.variant }}</td>
+      <td class="muted">
+        {% for s in job.missing[:3] %}<span class="pill">{{ s }}</span>{% endfor %}
+        {% if job.reword %}<span class="pill" title="you have this - the resume
+          does not say so">+{{ job.reword|length }} reword</span>{% endif %}
+      </td>
+      <td>{{ job.status }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+{% if jobs|length < total %}
+<p class="muted">Showing {{ jobs|length }} of {{ total }}. Narrow the filters, or
+  <a href="?limit=500&track={{ filters.track }}&region={{ filters.region }}&q={{ filters.q }}">show 500</a>.</p>
+{% endif %}
+{% endblock %}

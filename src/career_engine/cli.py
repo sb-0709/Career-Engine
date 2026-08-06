@@ -582,12 +582,15 @@ def tailor(
     if score is None:
         console.print("[yellow]This job has not been scored - run `ce score` first.[/yellow]")
         raise typer.Exit(1)
-    known = set(settings.profile.known_skills)
-    try:
-        advice = writer.tailor(provider, job, resume, score, known)
-    except LLMError as exc:
-        console.print(f"[red]{escape(str(exc))}[/red]")
-        raise typer.Exit(1) from exc
+    with db.connect(settings.db_path) as conn:
+        try:
+            result = writer.generate(
+                conn, settings, provider, job, resume, score, "tailor"
+            )
+        except (LLMError, ValueError, LookupError) as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(1) from exc
+    advice = writer.Tailoring(**result.payload)
 
     console.print(f"[bold]{job.company}[/bold] - {job.title}  [dim]({advice.variant} resume)[/dim]")
     console.print(f"\n{escape(advice.summary)}\n")
@@ -634,29 +637,46 @@ def write(
     Always a draft on disk. Nothing is ever sent.
     """
     settings = _settings(config, companies)
-    job, resume, _, provider = _writing_context(settings, job_id, variant)
-    known = set(settings.profile.known_skills)
-    graduation = settings.profile.graduation.strftime("%B %Y")
-    try:
-        if kind == "cover":
-            draft = writer.cover_letter(provider, job, resume, known)
-        elif kind == "recruiter":
-            draft = writer.recruiter_email(provider, job, resume, known, graduation)
-        elif kind == "referral":
-            draft = writer.referral_message(provider, job, resume, known, contact, relationship)
-        else:
-            console.print(f"[red]unknown --kind {kind!r} - cover | recruiter | referral[/red]")
-            raise typer.Exit(1)
-    except LLMError as exc:
-        console.print(f"[red]{escape(str(exc))}[/red]")
-        raise typer.Exit(1) from exc
+    job, resume, score, provider = _writing_context(settings, job_id, variant)
+    # Through the same entry point the web app uses, so a draft made either way
+    # is stored once and shows up in both.
+    with db.connect(settings.db_path) as conn:
+        try:
+            result = writer.generate(
+                conn, settings, provider, job, resume, score, kind, contact, relationship
+            )
+        except (LLMError, ValueError, LookupError) as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(1) from exc
 
-    path = writer.save_draft(settings, job, draft)
-    console.print(f"[bold]Subject:[/bold] {escape(draft.subject)}\n")
-    console.print(escape(draft.body))
+    console.print(f"[bold]Subject:[/bold] {escape(result.subject)}\n")
+    console.print(escape(result.body))
     console.print()
-    _report_check(draft.check)
-    console.print(f"[dim]saved to {path}[/dim]")
+    _report_check(writer.Check(**result.payload.get("check", {})))
+    console.print(f"[dim]saved to {writer.artifact_path(settings, job, kind)}[/dim]")
+
+
+@app.command()
+def serve(
+    port: int = typer.Option(8000, "--port"),
+    host: str = typer.Option(
+        "127.0.0.1", "--host", help="Leave as localhost: there is no authentication"
+    ),
+    config: Path = typer.Option(DEFAULT_CONFIG, "--config"),
+    companies: Path = typer.Option(DEFAULT_COMPANIES, "--companies"),
+) -> None:
+    """Open the local web app: browse ranked roles and draft per job."""
+    from .web import serve as run_server
+
+    if host not in ("127.0.0.1", "localhost"):
+        # It serves your resume, your application history and your notes, with
+        # no login. Exposing it is not a supported configuration.
+        console.print(
+            f"[yellow]Binding {host} exposes your resume and application history "
+            "to your network - there is no authentication.[/yellow]"
+        )
+    console.print(f"[bold]http://{host}:{port}[/bold]  (ctrl-c to stop)")
+    run_server(host=host, port=port, config_path=config, companies_path=companies)
 
 
 if __name__ == "__main__":
