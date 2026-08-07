@@ -72,7 +72,7 @@ sheets:
   spreadsheet: "https://docs.google.com/spreadsheets/d/1IgPscXt-COF-a-7_kfdm1fBdDXb6g41e1xyF1bo9Hd0/edit?gid=0#gid=0"
   # Rows to publish. Jobs you have already touched are always kept, however
   # far down the ranking they have since fallen.
-  limit: 300
+  limit: 0
 
 
 # Which model writes the tailoring advice and outreach. Swapping provider is
