@@ -12,6 +12,7 @@ show the exact sentence that killed a posting.
 from __future__ import annotations
 
 import re
+from datetime import date
 
 from .config import Profile
 from .models import Eligibility, JobPosting, Region, RejectionReason, Track, Verdict
@@ -411,6 +412,18 @@ def evaluate(posting: JobPosting, profile: Profile) -> Eligibility:
             reasons.append(RejectionReason.GRADUATION)
             evidence["graduation"] = re.sub(r"\s+", " ", match.group(0)).strip()
             break
+
+    # Age, only if you asked for it. A req naming a year at or after your
+    # graduation is exempt however old its posting date: Virtu's 2027
+    # internship was first published in 2021 and is exactly what you want.
+    if profile.reject_after_days and posting.posted_at:
+        age = (date.today() - posting.posted_at).days
+        future_year = any(
+            int(match) >= profile.graduation.year for match in re.findall(r"\b(20[2-9]\d)\b", title)
+        )
+        if age > profile.reject_after_days and not future_year:
+            reasons.append(RejectionReason.STALE)
+            evidence["age"] = f"first posted {posting.posted_at} ({age} days ago)"
 
     # Location becomes a ranking, not a rejection - except for regions the
     # profile has switched off entirely.

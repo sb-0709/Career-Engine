@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -9,7 +9,7 @@ from career_engine.filters import (
     evaluate,
     required_years,
 )
-from career_engine.models import JobPosting, Region, RejectionReason, Source, Track
+from career_engine.models import JobPosting, Region, RejectionReason, Source, Track, Verdict
 
 
 def job(title: str, description: str = "", location: str = "New York, NY") -> JobPosting:
@@ -398,3 +398,43 @@ def test_valid_regions_accepted():
         "home",
         "tier3",
     ]
+
+
+def _aged(days: int, title: str = "Software Engineer, New Grad") -> JobPosting:
+    return JobPosting(
+        job_id="x",
+        source=Source.GREENHOUSE,
+        company="Acme",
+        title=title,
+        apply_url="https://example.com/x",
+        location="New York, NY",
+        posted_at=date.today() - timedelta(days=days),
+        description="We are hiring a software engineer.",
+    )
+
+
+def test_age_is_not_a_rejection_by_default():
+    """A board's date is when the req opened, not whether it is still live."""
+    profile = Profile(regions=["us"], resumes={})
+    assert evaluate(_aged(2000), profile).verdict is Verdict.ELIGIBLE
+
+
+def test_an_old_posting_is_rejected_once_you_opt_in():
+    profile = Profile(regions=["us"], resumes={}, reject_after_days=365)
+    verdict = evaluate(_aged(2000), profile)
+    assert verdict.verdict is Verdict.REJECTED
+    assert RejectionReason.STALE in verdict.reasons
+
+
+def test_a_recent_posting_survives_the_age_cutoff():
+    profile = Profile(regions=["us"], resumes={}, reject_after_days=365)
+    assert evaluate(_aged(30), profile).verdict is Verdict.ELIGIBLE
+
+
+def test_a_future_year_in_the_title_is_exempt_from_the_age_cutoff():
+    """Virtu's 2027 internship was first published in 2021 and is still open."""
+    profile = Profile(
+        regions=["us"], resumes={}, reject_after_days=365, graduation=date(2026, 12, 31)
+    )
+    posting = _aged(1800, title="2027 Internship - Software Engineer")
+    assert RejectionReason.STALE not in evaluate(posting, profile).reasons

@@ -125,6 +125,17 @@ company+title+location key collapses roles cross-posted to two boards.
 | graduation | a class year more than a year from yours |
 | location | regions switched off in your profile (see below) |
 | track | titles outside your six role families |
+| age | postings older than `reject_after_days`, **off by default** (see below) |
+
+**Age is deliberately not a filter by default.** A board's "posted" date is when
+the req was first *opened*, and employers keep evergreen pipelines open for
+years: Virtu's **2027 internship** is dated 2021, Palantir's new-grad req 2009.
+They are open, and the 2027 one is exactly what you want - so a naive cutoff
+deletes live roles rather than stale ones. Age is already a *ranking* penalty
+through `stale_after_days`, which is the safer instrument. If you would still
+rather not see them, set `reject_after_days`; on the current data a 365-day
+cutoff removes 184 of 1,676 roles, 180 days removes 424. A title naming a year
+at or after your graduation is exempt regardless.
 
 Rejections are **stored, not discarded**, together with the exact sentence that
 triggered them. Over-filtering is the failure mode you cannot see, so
@@ -353,7 +364,7 @@ local server via `llm.base_url`. Keys come from the environment or a gitignored
 ## Tests
 
 ```bash
-python -m pytest   # 247 tests, no network access required
+python -m pytest   # 251 tests, no network access required
 ruff check .
 ```
 

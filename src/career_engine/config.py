@@ -37,6 +37,15 @@ class Profile(BaseModel):
 
     # Postings older than this are deprioritised: new-grad reqs fill fast.
     stale_after_days: int = 21
+    # Postings older than this are rejected outright. 0 disables it, which is
+    # the default on purpose: a board's "posted" date is when the req was first
+    # opened, and employers keep evergreen pipelines open for years - Virtu's
+    # *2027* internship is dated 2021, and Palantir's new-grad req 2009. They
+    # are open and applicable, so a naive cutoff deletes live roles. Age is
+    # already a ranking penalty via `stale_after_days`, which is the safer
+    # instrument. Set this only if you would rather not see them at all; a req
+    # whose title names a future year is exempt either way.
+    reject_after_days: int = 0
     # Resume variants, keyed by the name used in `ce list --variant`. Each is
     # scored against every posting and the better-covering one is recommended.
     resumes: dict[str, Path] = Field(default_factory=dict)
