@@ -102,6 +102,40 @@ companies:
   - {name: Zillow,               source: workday, slug: "zillow:wd5:Zillow_Group_External",       priority: 3}
   - {name: AstraZeneca,          source: workday, slug: "astrazeneca:wd3:Careers",                priority: 3}
 
+  # Banks, exchanges and asset managers. These never appear on Greenhouse or
+  # the community lists, so they were a total blind spot for the quant and
+  # fintech tracks. Every slug below was probed against the live API before
+  # being added - the obvious guesses (bloomberg, jpmc, goldmansachs, visa,
+  # oracle) all answer 404/422 and are deliberately absent rather than left in
+  # to fail every morning.
+  - {name: Capital One,          source: workday, slug: "capitalone:wd12:Capital_One",            priority: 2}
+  - {name: Morgan Stanley,       source: workday, slug: "ms:wd5:External",                        priority: 2}
+  - {name: Citi,                 source: workday, slug: "citi:wd5:2",                             priority: 2}
+  - {name: Fidelity,             source: workday, slug: "fmr:wd1:FidelityCareers",                priority: 2}
+  - {name: Nasdaq,               source: workday, slug: "nasdaq:wd1:Global_External_Site",        priority: 2}
+  - {name: S&P Global,           source: workday, slug: "spgi:wd5:SPGI_Careers",                  priority: 2}
+  - {name: Deutsche Bank,        source: workday, slug: "db:wd3:DBWebsite",                       priority: 3}
+  - {name: Vanguard,             source: workday, slug: "vanguard:wd5:vanguard_external",         priority: 3}
+  - {name: eBay,                 source: workday, slug: "ebay:wd5:apply",                         priority: 2}
+  - {name: Expedia,              source: workday, slug: "expedia:wd108:private",                  priority: 3}
+  - {name: HP,                   source: workday, slug: "hp:wd5:ExternalCareerSite",              priority: 3}
+  - {name: Applied Materials,    source: workday, slug: "amat:wd1:External",                      priority: 3}
+  - {name: Analog Devices,       source: workday, slug: "analogdevices:wd1:External",             priority: 3}
+  - {name: Comcast,              source: workday, slug: "comcast:wd5:Comcast_Careers",            priority: 3}
+
+  # ==========================================================================
+  # Amazon
+  #
+  # Amazon runs its own search rather than a third-party board, and the slug is
+  # a *query* rather than a company id: it posts tens of thousands of warehouse
+  # and operations reqs, so fetching everything to discard 95% would be slow
+  # and rude. One entry per role family instead, deduplicated on job id.
+  # ==========================================================================
+  - {name: Amazon,               source: amazon,  slug: "software development engineer",          priority: 1}
+  - {name: Amazon,               source: amazon,  slug: "applied scientist machine learning",     priority: 1}
+  - {name: Amazon,               source: amazon,  slug: "data scientist",                         priority: 2}
+  - {name: Amazon,               source: amazon,  slug: "software development engineer intern",   priority: 1}
+
   # ==========================================================================
   # International tier
   #

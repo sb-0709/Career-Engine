@@ -31,6 +31,7 @@ class Source(str, Enum):
     LEVER = "lever"
     ASHBY = "ashby"
     WORKDAY = "workday"
+    AMAZON = "amazon"
     SMARTRECRUITERS = "smartrecruiters"
     GITHUB_LIST = "github_list"
     CAREERS_PAGE = "careers_page"

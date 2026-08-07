@@ -84,9 +84,10 @@ against the live API rather than guessed.
 | `lever` | one request per company | full description included |
 | `ashby` | one request per company | full description included |
 | `workday` | paged listing + one request per posting | slug is `tenant:wdN:site` |
+| `amazon` | paged search, 100 per page | slug is a *query*; description included |
 | `github_list` | one request per repo | thousands of employers, no description |
 
-Two of those need explaining.
+Three of those need explaining.
 
 **Workday** hosts a separate tenant per employer, caps its page size at 20, and
 omits the description from the listing - so a 2,000-req tenant would be 100
@@ -94,6 +95,14 @@ listing requests plus 2,000 detail requests. The listing does carry the title,
 so titles are filtered *before* any description is fetched, which turns ~2,000
 detail requests into a few dozen. Its rate limiting is real, and 429s are
 retried with backoff.
+
+**Amazon** runs its own search rather than a third-party board, and returns the
+full description *and* the basic/preferred qualifications inline - so one page
+yields 100 complete postings, no detail requests at all. The slug is a search
+query rather than a company id, because that is the only lever the endpoint
+offers: Amazon posts tens of thousands of warehouse and operations reqs, and
+fetching all of them to discard 95% would be slow and rude. One entry per role
+family instead, deduplicated on the job id.
 
 **Community lists** (SimplifyJobs, cvrve) are bot-maintained repos that watch
 thousands of boards and land a new req within hours - the lowest-latency source
@@ -364,7 +373,7 @@ local server via `llm.base_url`. Keys come from the environment or a gitignored
 ## Tests
 
 ```bash
-python -m pytest   # 251 tests, no network access required
+python -m pytest   # 261 tests, no network access required
 ruff check .
 ```
 
