@@ -58,6 +58,8 @@ profile:
     - quant    # quant developer / researcher
     - intern   # Fall 2026 co-op and internships
 
+  reject_after_days: 90
+
 
 # Google Sheets tracker. `ce sync` reads the columns you own (status, dates,
 # contact, notes) back into the database first, then republishes the ranked
