@@ -141,11 +141,28 @@ company+title+location key collapses roles cross-posted to two boards.
 | degree | PhD in the title, or required in the body |
 | function | non-engineering roles that name a technology, e.g. "Recruiter, Applied AI" |
 | contract | contractor, fixed-term, part-time and freelance postings (internships exempt) |
-| term | internships for a term other than the one you can work |
+| term | internships whose term *starts after you graduate* |
 | graduation | a class year more than a year from yours |
 | location | regions switched off in your profile (see below) |
 | track | titles outside your six role families |
 | age | postings older than `reject_after_days`, **off by default** (see below) |
+
+**The internship term rule is a date comparison, not a keyword match.** An
+internship is a student position, so the question is only ever "does this term
+begin before I graduate?" - and a December 2026 graduate cannot take a summer
+2027 internship however well it scores. Postings name their term in half a dozen
+shapes ("Fall 2026", "Summer Intern 2027", "2027 Internship", "2026-2027",
+or a bare "Summer Internship"), so each is resolved to an earliest start date
+and compared against `profile.graduation`. Two leniencies, because a wrongly
+dropped req costs more than a wrongly kept one: where several terms are named
+the earliest wins, so "2026-2027" survives; and a term with no year means the
+one currently running before the next one. The **title is authoritative** and
+the description is consulted only when the title names no term - body prose is
+full of stray season words ("spend your summer solving hard problems") and one
+of those would otherwise overrule a title that says 2027.
+
+Note that this applies to internships alone. A *full-time* "New Grad 2027" req
+is exactly right for a December 2026 graduate and is not touched by it.
 
 **Age is deliberately not a filter by default.** A board's "posted" date is when
 the req was first *opened*, and employers keep evergreen pipelines open for
@@ -384,7 +401,7 @@ local server via `llm.base_url`. Keys come from the environment or a gitignored
 ## Tests
 
 ```bash
-python -m pytest   # 272 tests, no network access required
+python -m pytest   # 287 tests, no network access required
 ruff check .
 ```
 

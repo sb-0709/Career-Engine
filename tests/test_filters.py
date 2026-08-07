@@ -6,6 +6,7 @@ from career_engine.config import Profile
 from career_engine.filters import (
     classify_region,
     detect_tracks,
+    earliest_term_start,
     evaluate,
     required_years,
 )
@@ -158,6 +159,69 @@ def test_summer_internship_rejected(profile):
 def test_fall_2026_internship_accepted(profile):
     result = evaluate(job("Software Engineering Co-op, Fall 2026"), profile)
     assert result.eligible, result.reasons
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        # The same term written five ways, all of them after graduation.
+        "Software Engineer Intern - Media Engine - 2027 Summer",
+        "Summer Intern 2027 - Quantitative Trader",
+        "2027 Internship - Quantitative Trading",
+        "2027 Intern Software Engineer",
+        "Spring Internship, Software Engineering",
+    ],
+)
+def test_an_internship_starting_after_graduation_is_rejected(profile, title):
+    """A December 2026 graduate cannot take a 2027 internship: by then they are
+    not a student, and the role is a full-time hire's job."""
+    result = evaluate(job(title), profile)
+    assert RejectionReason.TERM in result.reasons
+
+
+def test_a_span_of_years_is_read_at_its_earliest(profile):
+    """"2026-2027" can start in 2026, so it stays - a kept doubtful req costs a
+    glance, a dropped one costs the role."""
+    result = evaluate(job("2026-2027 Software Engineer - Intern"), profile)
+    assert RejectionReason.TERM not in result.reasons
+
+
+def test_an_internship_naming_no_term_is_not_rejected_for_its_term(profile):
+    result = evaluate(job("Software Engineering Intern"), profile)
+    assert RejectionReason.TERM not in result.reasons
+
+
+def test_a_full_time_role_in_2027_is_fine(profile):
+    """The term rule applies to internships only. A new-grad req starting in
+    2027 is exactly right for a December 2026 graduate."""
+    result = evaluate(job("New Grad 2027: Software Engineer"), profile)
+    assert RejectionReason.TERM not in result.reasons
+
+
+def test_the_term_rule_prefers_the_earliest_term_named(profile):
+    result = evaluate(job("Summer 2027 Internship - Fall 2026 cohort also available"), profile)
+    assert RejectionReason.TERM not in result.reasons
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Fall 2026 Intern", date(2026, 8, 1)),
+        ("Summer Intern 2027", date(2027, 5, 1)),
+        ("2027 Summer Intern", date(2027, 5, 1)),
+        ("2027 Internship", date(2027, 1, 1)),
+        ("Software Engineering Intern", None),
+    ],
+)
+def test_the_term_start_is_resolved_from_any_phrasing(text, expected):
+    assert earliest_term_start(text, today=date(2026, 8, 7))[0] == expected
+
+
+def test_a_season_with_no_year_means_the_one_now_running_then_the_next():
+    """In August, "fall" is this year's and "spring" is next year's."""
+    august = date(2026, 8, 7)
+    assert earliest_term_start("Fall Co-op", today=august)[0] == date(2026, 8, 1)
+    assert earliest_term_start("Spring Internship", today=august)[0] == date(2027, 1, 1)
 
 
 def test_graduation_year_mismatch(profile):

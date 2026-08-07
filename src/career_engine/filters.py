@@ -200,9 +200,19 @@ CONTRACT_TITLE = re.compile(
     re.I,
 )
 
-# Terms for internship/co-op postings.
-FALL_TERM = re.compile(r"\bfall\s*20?26\b|\bautumn\s*20?26\b|\bfall\s+co-?op\b", re.I)
-OTHER_TERM = re.compile(r"\b(summer|spring|winter)\s*20?2[5-9]\b", re.I)
+# Terms for internship/co-op postings. The term is resolved to a date rather
+# than matched as a keyword, because the question is a date question - does it
+# start before you graduate - and the shapes are too varied to enumerate.
+# A season, with the year taken from a short window on either side so that
+# "Summer 2027", "Summer Intern 2027" and "2027 Summer" all read alike.
+SEASON = re.compile(r"\b(fall|autumn|summer|spring|winter)\b", re.I)
+NEARBY_YEAR = re.compile(r"\b(20[2-3]\d)\b")
+YEAR_WINDOW = 40
+# A year attached to an internship with no season at all - "2027 Internship".
+BARE_YEAR = re.compile(r"\b(20[2-3]\d)\b")
+# First month of each term. Deliberately the earliest a term could start, so a
+# borderline req is kept rather than dropped.
+SEASON_MONTH = {"spring": 1, "winter": 1, "summer": 5, "fall": 8, "autumn": 8}
 
 GRAD_YEAR = re.compile(r"\b(graduat\w+|class\s+of|degree)\b[^.\n]{0,60}\b(20[2-3]\d)\b", re.I)
 
@@ -273,6 +283,64 @@ def _first(pattern: re.Pattern[str], text: str, window: int = 160) -> str:
         return ""
     start = max(0, m.start() - window // 2)
     return re.sub(r"\s+", " ", text[start : m.end() + window // 2]).strip()
+
+
+def _months_after(when: date, months: int) -> date:
+    month = when.month + months
+    return date(when.year + (month - 1) // 12, (month - 1) % 12 + 1, when.day)
+
+
+def earliest_term_start(text: str, today: date | None = None) -> tuple[date | None, str]:
+    """Earliest date the internship term named in `text` could begin.
+
+    Internship postings name their term in half a dozen shapes - "Fall 2026",
+    "Summer Intern 2027", "2027 Internship", "2026-2027 ... Intern", or a bare
+    "Summer Internship" with no year at all. The question being asked of all of
+    them is the same and it is a date question, not a keyword one: does this
+    start before you graduate?
+
+    Two deliberate leniencies, because a wrongly dropped req is worse than a
+    wrongly kept one. Where a posting names several terms the earliest wins, so
+    "2026-2027" is read as possibly starting in 2026. And a term is assumed to
+    begin on the first day of its earliest month.
+
+    A season with no year means the *next* one - in August 2026, an unqualified
+    "Summer Internship" is summer 2027, because summer 2026 has been and gone.
+
+    Returns the date and the phrase it came from, or `(None, "")` when the text
+    names no term at all, which is common and must not be treated as a rejection.
+    """
+    today = today or date.today()
+    best: tuple[date, str] | None = None
+
+    def offer(when: date, phrase: str) -> None:
+        nonlocal best
+        if best is None or when < best[0]:
+            best = (when, phrase)
+
+    for match in SEASON.finditer(text):
+        season = match.group(1).lower()
+        month = SEASON_MONTH[season]
+        window = text[max(0, match.start() - YEAR_WINDOW) : match.end() + YEAR_WINDOW]
+        years = [int(y) for y in NEARBY_YEAR.findall(window)]
+        if years:
+            offer(date(min(years), month, 1), f"{match.group(0)} {min(years)}")
+        else:
+            # No year given. The term meant is the one in progress, or the
+            # next one if it has finished - a term is assumed to run four
+            # months, so in August "fall" is this year and "spring" is next.
+            when = date(today.year, month, 1)
+            if _months_after(when, 4) < today:
+                when = date(today.year + 1, month, 1)
+            offer(when, f"{match.group(0)} (no year given, so {when.year})")
+
+    if best is None:
+        # No season named. A year on its own still dates the term: a "2027
+        # Internship" is in 2027 whichever month it turns out to start.
+        for match in BARE_YEAR.finditer(text):
+            offer(date(int(match.group(1)), 1, 1), match.group(0))
+
+    return best if best else (None, "")
 
 
 def detect_tracks(posting: JobPosting) -> list[Track]:
@@ -397,13 +465,21 @@ def evaluate(posting: JobPosting, profile: Profile) -> Eligibility:
         reasons.append(RejectionReason.DEGREE)
         evidence["degree"] = _first(PHD_REQUIRED, text)
 
-    # Internship term: only accept the term you can actually work.
+    # Internship term: only accept a term that starts before you graduate.
+    # An internship is a student position, so one beginning after your last
+    # semester is not a role you can take, however well it matches otherwise.
     if is_intern:
-        if OTHER_TERM.search(f"{title} {text[:2000]}") and not FALL_TERM.search(
-            f"{title} {text[:2000]}"
-        ):
+        # The title is authoritative and the description is only consulted when
+        # the title names no term. Body prose is full of stray season words -
+        # "spend your summer tackling hard problems" - and under the
+        # earliest-term-wins rule one of those would quietly overrule a title
+        # that says 2027.
+        start, phrase = earliest_term_start(title)
+        if start is None:
+            start, phrase = earliest_term_start(text[:2000])
+        if start and start > profile.graduation:
             reasons.append(RejectionReason.TERM)
-            evidence["term"] = _first(OTHER_TERM, f"{title} {text[:2000]}")
+            evidence["term"] = f"{phrase} starts after you graduate ({profile.graduation})"
 
     # Graduation window: a req naming a class year you are not in.
     for match in GRAD_YEAR.finditer(text):
