@@ -6,6 +6,7 @@ from .ashby import AshbySource
 from .github_list import GithubListSource
 from .greenhouse import GreenhouseSource
 from .lever import LeverSource
+from .speedyapply import SpeedyApplySource
 from .workday import WorkdaySource
 
 ADAPTERS = {
@@ -15,6 +16,7 @@ ADAPTERS = {
     Source.WORKDAY: WorkdaySource(),
     Source.AMAZON: AmazonSource(),
     Source.GITHUB_LIST: GithubListSource(),
+    Source.SPEEDYAPPLY: SpeedyApplySource(),
 }
 
 __all__ = [
@@ -24,5 +26,6 @@ __all__ = [
     "GithubListSource",
     "GreenhouseSource",
     "LeverSource",
+    "SpeedyApplySource",
     "WorkdaySource",
 ]

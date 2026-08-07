@@ -86,8 +86,9 @@ against the live API rather than guessed.
 | `workday` | paged listing + one request per posting | slug is `tenant:wdN:site` |
 | `amazon` | paged search, 100 per page | slug is a *query*; description included |
 | `github_list` | one request per repo | thousands of employers, no description |
+| `speedyapply` | one request per cohort file | markdown tables; reaches Google/Meta/Apple |
 
-Three of those need explaining.
+Four of those need explaining.
 
 **Workday** hosts a separate tenant per employer, caps its page size at 20, and
 omits the description from the listing - so a 2,000-req tenant would be 100
@@ -103,6 +104,16 @@ query rather than a company id, because that is the only lever the endpoint
 offers: Amazon posts tens of thousands of warehouse and operations reqs, and
 fetching all of them to discard 95% would be slow and rude. One entry per role
 family instead, deduplicated on the job id.
+
+**SpeedyApply** is a second family of community lists, and the only source here
+that reaches **Google, Meta and Apple** - all three closed their public APIs,
+and their career sites sit behind bot protection, so no direct adapter is
+possible. Its links go to the employer's own page rather than to an aggregator.
+It publishes markdown tables rather than JSON, so the table *is* the data:
+rows come in two shapes (the FAANG+ and Quant sections carry a salary column,
+"Other" does not) and a repeated employer is written `↳`, which is carried
+down rather than read as a company called "arrow". Each repo splits into four
+cohort files, named in the slug as `owner/repo@FILE.md`.
 
 **Community lists** (SimplifyJobs, cvrve) are bot-maintained repos that watch
 thousands of boards and land a new req within hours - the lowest-latency source
@@ -373,7 +384,7 @@ local server via `llm.base_url`. Keys come from the environment or a gitignored
 ## Tests
 
 ```bash
-python -m pytest   # 261 tests, no network access required
+python -m pytest   # 272 tests, no network access required
 ruff check .
 ```
 
