@@ -353,7 +353,7 @@ local server via `llm.base_url`. Keys come from the environment or a gitignored
 ## Tests
 
 ```bash
-python -m pytest   # 245 tests, no network access required
+python -m pytest   # 247 tests, no network access required
 ruff check .
 ```
 

@@ -56,6 +56,8 @@ class Digest(BaseModel):
     enriched: int = 0
     scored: int = 0
     synced: int = 0
+    # Eligible roles `sheets.limit` kept off the sheet.
+    withheld: int = 0
     # Bytes of rejected-posting text discarded to keep the file under the push
     # limit the scheduled run has to live inside.
     pruned: int = 0
@@ -183,6 +185,11 @@ def render(digest: Digest) -> str:
         out.append(f"{digest.enriched} descriptions fetched.")
     if digest.synced:
         out.append(f"{digest.synced} rows written to the sheet.")
+    if digest.withheld:
+        out.append(
+            f"{digest.withheld} eligible roles were not published - sheets.limit "
+            "is capping the sheet. Set it to 0 to publish every one."
+        )
     # Only worth a line the first time; after that a day's rejections are a
     # rounding error and the digest should not fill up with 0MB.
     if digest.pruned >= 1_000_000:
@@ -270,14 +277,17 @@ def run(
             errors.append(f"enrich failed: {exc}")
 
     synced = 0
+    withheld = 0
     if sync and settings.sheets.spreadsheet:
         try:
             on_step("syncing the sheet")
-            synced = sheets_mod.sync(settings, limit=settings.sheets.limit).pushed
+            sync_report = sheets_mod.sync(settings, limit=settings.sheets.limit)
+            synced, withheld = sync_report.pushed, sync_report.withheld
         except Exception as exc:  # noqa: BLE001
             errors.append(f"sheet sync failed: {exc}")
 
     digest = build_digest(settings, report, enriched=enriched, synced=synced)
+    digest.withheld = withheld
 
     # Last, so the digest is built while the descriptions are still there and
     # the sheet already has what it needs from them.

@@ -173,6 +173,9 @@ def gap_rows(conn: sqlite3.Connection, settings: Settings, limit: int = 30) -> l
 class SyncReport(BaseModel):
     pulled: int = 0  # rows whose edits changed the database
     pushed: int = 0  # rows written back to the sheet
+    # Eligible roles the limit kept off the sheet. Reported rather than left to
+    # be noticed as a row count that looks oddly short.
+    withheld: int = 0
     conflicts: list[str] = Field(default_factory=list)
 
 
@@ -213,6 +216,7 @@ def reconcile(
     for generated in job_rows(conn, settings, stored, limit=limit):
         grid.append(generated + editable_cells(stored.get(generated[0])))
     report.pushed = len(grid) - 1
+    report.withheld = max(0, len(db.eligible_jobs(conn)) - report.pushed)
     return grid, report
 
 

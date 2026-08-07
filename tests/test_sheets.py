@@ -249,3 +249,19 @@ def test_application_rows_survive_a_reingest(tmp_path):
     db.init(conf.db_path)
     with db.connect(conf.db_path) as conn:
         assert tracker.load(conn)[ids[0]].status == "offer"
+
+
+def test_a_capped_sheet_reports_what_it_left_off(tmp_path):
+    """377 rows out of 1,679 must read as a setting, not as data loss."""
+    conf, _ = seed(tmp_path, count=3)
+    with db.connect(conf.db_path) as conn:
+        _, report = sheets.reconcile(conn, conf, [], limit=1)
+    assert report.pushed == 1
+    assert report.withheld == 2
+
+
+def test_an_uncapped_sheet_withholds_nothing(tmp_path):
+    conf, _ = seed(tmp_path, count=3)
+    with db.connect(conf.db_path) as conn:
+        _, report = sheets.reconcile(conn, conf, [], limit=0)
+    assert report.withheld == 0

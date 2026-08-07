@@ -451,6 +451,13 @@ def sync(
         f"[bold green]{report.pulled}[/bold green] rows read from the sheet | "
         f"[bold cyan]{report.pushed}[/bold cyan] rows written"
     )
+    if report.withheld:
+        # A short sheet otherwise looks like data loss rather than a setting.
+        console.print(
+            f"[yellow]{report.withheld} more eligible roles were not published: "
+            f"sheets.limit is {limit or settings.sheets.limit}. Set it to 0 in "
+            "config.yaml to publish every one.[/yellow]"
+        )
     for note in report.conflicts:
         # Never silent: a rejected edit you do not know about is worse than one
         # that was applied.
