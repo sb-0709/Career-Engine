@@ -159,6 +159,7 @@ NO_SPONSORSHIP = re.compile(
     r"(?:sponsor|visa|immigration)"
     r"|(?:do(?:es)?\s+not|will\s+not|cannot|can'?t|unable\s+to)\s+(?:currently\s+)?"
     r"(?:provide|offer|support|consider)?\s*[^.\n]{0,30}sponsor"
+    r"|(?:do(?:es)?|will)\s+not[^.\n]{0,80}require\s+(?:visa\s+)?sponsorship"
     r"|no\s+(?:visa\s+)?sponsorship"
     r"|without\s+(?:the\s+need\s+for\s+)?(?:current\s+or\s+future\s+)?sponsorship"
     r"|sponsorship\s+is\s+not\s+(?:available|offered|provided)"

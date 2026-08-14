@@ -261,3 +261,27 @@ def test_stored_payloads_round_trip():
         created_at=datetime(2026, 7, 31, 12, 0),
     )
     assert json.loads(generation.model_dump_json())["flagged"] is True
+
+
+def test_the_web_app_refreshes_from_sheets_on_startup(tmp_path: Path, monkeypatch):
+    db_path = tmp_path / "career.db"
+    db.init(db_path)
+    settings = Settings(
+        profile=Profile(),
+        sheets={"spreadsheet": "sheet-id", "limit": 300},
+        db_path=db_path,
+        artifacts=tmp_path / "artifacts",
+    )
+    calls: list[object] = []
+
+    def fake_pull(config):
+        calls.append(config)
+        return type("SyncReport", (), {"pulled": 0, "pushed": 0, "withheld": 0, "conflicts": []})()
+
+    monkeypatch.setattr(Settings, "load", classmethod(lambda cls, *a, **k: settings))
+    monkeypatch.setattr(web.sheets_mod, "pull", fake_pull)
+
+    with TestClient(web.create_app(refresh_interval_seconds=0)):
+        pass
+
+    assert calls == [settings]

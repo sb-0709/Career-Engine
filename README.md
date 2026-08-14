@@ -49,6 +49,10 @@ ce pull            # take the database the scheduled GitHub run produced
 ce prune           # discard rejected descriptions and shrink the database
 ```
 
+`ce serve` pulls from Google Sheets on startup and then keeps polling every
+five minutes by default, so the local app stays aligned with what you edit in
+the sheet without writing anything back to it.
+
 A representative run over the 37 boards in `companies.yaml`:
 
 ```

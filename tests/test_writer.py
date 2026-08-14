@@ -173,6 +173,16 @@ def test_a_referral_names_the_contact_and_the_relationship(resume, job):
     assert "Priya" in prompt and "my former manager" in prompt
 
 
+def test_the_referral_prompt_is_email_style_and_avoids_chat_language(resume, job):
+    provider = Fake({"subject": "s", "body": "b"})
+    writer.referral_message(provider, job, resume, set(), "Priya", "my former manager")
+    prompt = provider.calls[0][1]
+    assert "warm, humble, polite, and" in prompt
+    assert "email register" in prompt
+    assert "resume is already attached" in prompt
+    assert "ask to\nchat" in prompt
+
+
 def test_json_inside_a_code_fence_is_still_read():
     provider = Fake('```json\n{"summary": "ok"}\n```')
     assert complete_json(provider, "s", "p") == {"summary": "ok"}

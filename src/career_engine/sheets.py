@@ -24,8 +24,9 @@ from pydantic import BaseModel, Field
 
 from . import db, tracker
 from .config import Settings
-from .models import Region
+from .models import Eligibility, JobPosting, Region, Source, Track, Verdict
 from .scoring import aggregate_gaps
+from .scoring import Score
 from .tracker import Application
 
 # Columns the engine owns. Rewritten wholesale on every sync.
@@ -62,6 +63,98 @@ GAPS_TAB = "Gaps"
 
 def _iso(value: date | None) -> str:
     return value.isoformat() if value else ""
+
+
+def _split_csv(value: str) -> list[str]:
+    return [part.strip() for part in value.split(",") if part.strip()]
+
+
+def _parse_percent(value: str) -> float:
+    text = value.strip().rstrip("%")
+    if not text:
+        return 0.0
+    try:
+        return float(text) / 100 if float(text) > 1 else float(text)
+    except ValueError:
+        return 0.0
+
+
+def _parse_region(value: str) -> Region:
+    try:
+        return Region(value.strip())
+    except Exception:
+        return Region.OTHER
+
+
+def _parse_tracks(value: str) -> list[Track]:
+    tracks: list[Track] = []
+    for part in _split_csv(value):
+        try:
+            tracks.append(Track(part))
+        except Exception:
+            continue
+    return tracks
+
+
+def _sheet_upsert_job(conn: sqlite3.Connection, posting: JobPosting) -> None:
+    existing = conn.execute(
+        "SELECT description, enriched_at, pruned FROM jobs WHERE job_id = ?",
+        (posting.job_id,),
+    ).fetchone()
+    now = datetime.utcnow().isoformat(timespec="seconds")
+    conn.execute(
+        """INSERT INTO jobs (
+               job_id, company, title, location, description, apply_url, source,
+               source_job_id, posted_at, department, fuzzy_key, first_seen, last_seen
+           ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(job_id) DO UPDATE SET
+             company=excluded.company,
+             title=excluded.title,
+             location=excluded.location,
+             description=CASE
+               WHEN jobs.description IS NOT NULL AND jobs.description != '' THEN jobs.description
+               ELSE excluded.description
+             END,
+             apply_url=excluded.apply_url,
+             source=excluded.source,
+             source_job_id=excluded.source_job_id,
+             posted_at=excluded.posted_at,
+             department=excluded.department,
+             fuzzy_key=excluded.fuzzy_key,
+             last_seen=excluded.last_seen
+       """,
+        (
+            posting.job_id,
+            posting.company,
+            posting.title,
+            posting.location,
+            existing["description"] if existing else posting.description,
+            posting.apply_url,
+            posting.source.value,
+            posting.source_job_id,
+            posting.posted_at.isoformat() if posting.posted_at else None,
+            posting.department,
+            posting.fuzzy_key,
+            now,
+            now,
+        ),
+    )
+
+
+def _sheet_row(values: list[list[str]], header: dict[str, int], row_index: int, name: str) -> str:
+    position = header[name]
+    row = values[row_index]
+    return row[position].strip() if position < len(row) else ""
+
+
+def _sheet_header(values: list[list[str]]) -> dict[str, int] | None:
+    if not values:
+        return None
+    header = [cell.strip().lower() for cell in values[0]]
+    try:
+        return {name: header.index(name) for name in ["job id", *HEADER]}
+    except ValueError:
+        return None
 
 
 def job_rows(
@@ -271,6 +364,93 @@ def sync(settings: Settings, limit: int = 300) -> SyncReport:
         grid, report = reconcile(conn, settings, jobs.get_all_values(), limit=limit)
         _write(jobs, grid)
         _write(_tab(book, GAPS_TAB, 40, 4), gap_rows(conn, settings))
+    return report
+
+
+def pull(settings: Settings) -> SyncReport:
+    """Pull the sheet into the local database without writing anything back."""
+    book = open_sheet(settings)
+    jobs = _tab(book, JOBS_TAB, 10, len(HEADER))
+    values = jobs.get_all_values()
+    header = _sheet_header(values)
+    report = SyncReport()
+    if not header:
+        return report
+
+    with db.connect(settings.db_path) as conn:
+        stored = tracker.load(conn)
+        for index, row in enumerate(values[1:], start=1):
+            job_id = _sheet_row(values, header, index, "job id")
+            apply_url = _sheet_row(values, header, index, "apply")
+            company = _sheet_row(values, header, index, "company")
+            title = _sheet_row(values, header, index, "title")
+            if not job_id or not apply_url or not company or not title:
+                continue
+
+            posted = _sheet_row(values, header, index, "posted")
+            try:
+                source = Source(conn.execute("SELECT source FROM jobs WHERE job_id = ?", (job_id,)).fetchone()["source"])
+            except Exception:
+                source = Source.CAREERS_PAGE
+
+            posting = JobPosting(
+                company=company,
+                title=title,
+                location=_sheet_row(values, header, index, "location"),
+                description="",
+                apply_url=apply_url,
+                source=source,
+                posted_at=date.fromisoformat(posted) if posted else None,
+            )
+            if posting.job_id != job_id:
+                continue
+
+            _sheet_upsert_job(conn, posting)
+
+            score_text = _sheet_row(values, header, index, "score")
+            coverage_text = _sheet_row(values, header, index, "coverage")
+            missing_required = _split_csv(_sheet_row(values, header, index, "missing required"))
+            add_to_resume = _split_csv(_sheet_row(values, header, index, "add to resume"))
+            variant = _sheet_row(values, header, index, "use resume")
+            total = int(float(score_text)) if score_text else 0
+            coverage = _parse_percent(coverage_text)
+            signal = len(missing_required) + len(add_to_resume)
+            db.save_eligibility(
+                conn,
+                job_id,
+                Eligibility(verdict=Verdict.ELIGIBLE, tracks=_parse_tracks(_sheet_row(values, header, index, "tracks")), region=_parse_region(_sheet_row(values, header, index, "region"))),
+            )
+            db.save_score(
+                conn,
+                Score(
+                    job_id=job_id,
+                    total=total,
+                    variant=variant,
+                    coverage=coverage,
+                    signal=signal,
+                    matched=[],
+                    missing=missing_required,
+                    missing_preferred=add_to_resume,
+                    components={},
+                ),
+            )
+
+            edited = Application(
+                job_id=job_id,
+                status=_sheet_row(values, header, index, "status").lower(),
+                resume_used=_sheet_row(values, header, index, "resume used"),
+                applied_on=tracker._as_date(_sheet_row(values, header, index, "applied on")),
+                deadline=tracker._as_date(_sheet_row(values, header, index, "deadline")),
+                follow_up_on=tracker._as_date(_sheet_row(values, header, index, "follow up")),
+                contact=_sheet_row(values, header, index, "contact"),
+                notes=_sheet_row(values, header, index, "notes"),
+            )
+            outcome = tracker.merge(stored.get(job_id), edited)
+            if outcome.changed:
+                tracker.save(conn, outcome.result)
+                report.pulled += 1
+            stored[job_id] = outcome.result
+
     return report
 
 

@@ -767,6 +767,11 @@ def serve(
     host: str = typer.Option(
         "127.0.0.1", "--host", help="Leave as localhost: there is no authentication"
     ),
+    refresh_interval: int = typer.Option(
+        300,
+        "--refresh-interval",
+        help="Seconds between automatic Google Sheets refreshes; 0 disables polling",
+    ),
     config: Path = typer.Option(DEFAULT_CONFIG, "--config"),
     companies: Path = typer.Option(DEFAULT_COMPANIES, "--companies"),
 ) -> None:
@@ -781,7 +786,13 @@ def serve(
             "to your network - there is no authentication.[/yellow]"
         )
     console.print(f"[bold]http://{host}:{port}[/bold]  (ctrl-c to stop)")
-    run_server(host=host, port=port, config_path=config, companies_path=companies)
+    run_server(
+        host=host,
+        port=port,
+        refresh_interval_seconds=refresh_interval,
+        config_path=config,
+        companies_path=companies,
+    )
 
 
 if __name__ == "__main__":

@@ -121,6 +121,7 @@ def test_new_grad_band_passes(profile):
         "This position is not eligible for visa sponsorship.",
         "No sponsorship is available.",
         "Candidates must be authorized to work in the US without sponsorship now or in the future.",
+        "Candidates do not now, or in the future, require visa sponsorship including H-1B, CPT/OPT/STEM.",
         "Sponsorship is not available for this position.",
     ],
 )
@@ -134,6 +135,15 @@ def test_sponsorship_offered_is_not_rejected(profile):
     text = "We are happy to provide visa sponsorship for exceptional candidates."
     result = evaluate(job("Software Engineer, New Grad", text), profile)
     assert RejectionReason.SPONSORSHIP not in result.reasons
+
+
+def test_sponsorship_negation_with_future_language_is_rejected(profile):
+    text = (
+        "This position is open only to individuals eligible for employment in the United States "
+        "and who do not now, or in the future, require visa sponsorship."
+    )
+    result = evaluate(job("Software Engineer, New Grad", text), profile)
+    assert RejectionReason.SPONSORSHIP in result.reasons
 
 
 def test_clearance_rejected(profile):

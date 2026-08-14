@@ -228,17 +228,20 @@ a fact, not an apology.
 
 Return JSON: {{"subject": "...", "body": "..."}}"""
 
-REFERRAL_PROMPT = """Write a referral request to {contact}, who works at {company}.
+REFERRAL_PROMPT = """Write a referral email to {contact}, who works at {company}.
 
 {job}
 
 --- RESUME ---
 {resume}
 
-Under 130 words, LinkedIn-message register. It must be easy to say no to and
-easy to act on: name the role and its req link, two lines of relevant evidence,
-an explicit offer to send the resume, no pressure. If the relationship is
-{relationship}, pitch it at that level of familiarity.
+Under 130 words, email register. Keep it warm, humble, polite, and natural,
+like a real email from someone who knows the person. Do not sound like you are
+immediately asking for a referral; open gently, give a little context, and
+make it easy to say no. Name the role and its req link, include two lines of
+relevant evidence, and assume the resume is already attached. Do not ask to
+chat, and do not offer to send the resume. If the relationship is {relationship},
+pitch it at that level of familiarity.
 
 Return JSON: {{"subject": "...", "body": "..."}}"""
 

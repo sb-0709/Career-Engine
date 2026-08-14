@@ -12,8 +12,10 @@ take a shortcut past the truth checks.
 
 from __future__ import annotations
 
+import logging
 import json
 import sqlite3
+import threading
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -22,7 +24,7 @@ from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from . import daily, db, store, tracker, writer
+from . import daily, db, sheets as sheets_mod, store, tracker, writer
 from .config import DEFAULT_COMPANIES, DEFAULT_CONFIG, Settings
 from .llm import LLMError
 from .llm import build as build_provider
@@ -58,13 +60,53 @@ def _job_view(row: sqlite3.Row, known: set[str]) -> dict[str, Any]:
 
 
 def create_app(
-    config_path=DEFAULT_CONFIG, companies_path=DEFAULT_COMPANIES
+    config_path=DEFAULT_CONFIG,
+    companies_path=DEFAULT_COMPANIES,
+    refresh_interval_seconds: int = 300,
 ) -> FastAPI:
     settings = Settings.load(config_path, companies_path)
     # An existing database predates the generations table; init is additive and
     # applies the migrations rather than making the first page load a 500.
     db.init(settings.db_path)
     app = FastAPI(title="Career Engine")
+    logger = logging.getLogger(__name__)
+    refresh_stop = threading.Event()
+    refresh_thread: threading.Thread | None = None
+
+    def refresh_from_sheets() -> None:
+        if not settings.sheets.spreadsheet:
+            return
+        sheets_mod.pull(settings)
+
+    def refresh_loop() -> None:
+        while not refresh_stop.wait(refresh_interval_seconds):
+            try:
+                refresh_from_sheets()
+            except Exception:
+                logger.exception("automatic Sheets refresh failed")
+
+    @app.on_event("startup")
+    def _refresh_on_startup() -> None:
+        if not settings.sheets.spreadsheet:
+            return
+        try:
+            refresh_from_sheets()
+        except Exception:
+            logger.exception("initial Sheets refresh failed")
+        if refresh_interval_seconds > 0:
+            nonlocal refresh_thread
+            refresh_thread = threading.Thread(
+                target=refresh_loop,
+                name="career-engine-sheet-refresh",
+                daemon=True,
+            )
+            refresh_thread.start()
+
+    @app.on_event("shutdown")
+    def _stop_refresh() -> None:
+        refresh_stop.set()
+        if refresh_thread and refresh_thread.is_alive():
+            refresh_thread.join(timeout=2)
 
     def conn() -> sqlite3.Connection:
         connection = sqlite3.connect(settings.db_path)
@@ -235,7 +277,16 @@ def create_app(
     return app
 
 
-def serve(host: str = "127.0.0.1", port: int = 8000, **kwargs) -> None:
+def serve(
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    refresh_interval_seconds: int = 300,
+    **kwargs,
+) -> None:
     import uvicorn
 
-    uvicorn.run(create_app(**kwargs), host=host, port=port)
+    uvicorn.run(
+        create_app(refresh_interval_seconds=refresh_interval_seconds, **kwargs),
+        host=host,
+        port=port,
+    )
