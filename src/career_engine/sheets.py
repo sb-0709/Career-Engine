@@ -25,8 +25,7 @@ from pydantic import BaseModel, Field
 from . import db, tracker
 from .config import Settings
 from .models import Eligibility, JobPosting, Region, Source, Track, Verdict
-from .scoring import aggregate_gaps
-from .scoring import Score
+from .scoring import Score, aggregate_gaps
 from .tracker import Application
 
 # Columns the engine owns. Rewritten wholesale on every sync.
@@ -379,7 +378,7 @@ def pull(settings: Settings) -> SyncReport:
 
     with db.connect(settings.db_path) as conn:
         stored = tracker.load(conn)
-        for index, row in enumerate(values[1:], start=1):
+        for index, _row in enumerate(values[1:], start=1):
             job_id = _sheet_row(values, header, index, "job id")
             apply_url = _sheet_row(values, header, index, "apply")
             company = _sheet_row(values, header, index, "company")
@@ -389,7 +388,11 @@ def pull(settings: Settings) -> SyncReport:
 
             posted = _sheet_row(values, header, index, "posted")
             try:
-                source = Source(conn.execute("SELECT source FROM jobs WHERE job_id = ?", (job_id,)).fetchone()["source"])
+                source = Source(
+                    conn.execute(
+                        "SELECT source FROM jobs WHERE job_id = ?", (job_id,)
+                    ).fetchone()["source"]
+                )
             except Exception:
                 source = Source.CAREERS_PAGE
 
@@ -418,7 +421,11 @@ def pull(settings: Settings) -> SyncReport:
             db.save_eligibility(
                 conn,
                 job_id,
-                Eligibility(verdict=Verdict.ELIGIBLE, tracks=_parse_tracks(_sheet_row(values, header, index, "tracks")), region=_parse_region(_sheet_row(values, header, index, "region"))),
+                Eligibility(
+                    verdict=Verdict.ELIGIBLE,
+                    tracks=_parse_tracks(_sheet_row(values, header, index, "tracks")),
+                    region=_parse_region(_sheet_row(values, header, index, "region")),
+                ),
             )
             db.save_score(
                 conn,

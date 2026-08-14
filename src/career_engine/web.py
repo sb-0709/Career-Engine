@@ -10,10 +10,8 @@ generation - lives in the modules the CLI already uses, so the browser cannot
 take a shortcut past the truth checks.
 """
 
-from __future__ import annotations
-
-import logging
 import json
+import logging
 import sqlite3
 import threading
 from datetime import date
@@ -24,7 +22,8 @@ from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from . import daily, db, sheets as sheets_mod, store, tracker, writer
+from . import daily, db, store, tracker, writer
+from . import sheets as sheets_mod
 from .config import DEFAULT_COMPANIES, DEFAULT_CONFIG, Settings
 from .llm import LLMError
 from .llm import build as build_provider

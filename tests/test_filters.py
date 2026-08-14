@@ -121,7 +121,10 @@ def test_new_grad_band_passes(profile):
         "This position is not eligible for visa sponsorship.",
         "No sponsorship is available.",
         "Candidates must be authorized to work in the US without sponsorship now or in the future.",
-        "Candidates do not now, or in the future, require visa sponsorship including H-1B, CPT/OPT/STEM.",
+        (
+            "Candidates do not now, or in the future, require visa sponsorship "
+            "including H-1B, CPT/OPT/STEM."
+        ),
         "Sponsorship is not available for this position.",
     ],
 )
