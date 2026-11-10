@@ -265,3 +265,33 @@ def test_an_uncapped_sheet_withholds_nothing(tmp_path):
     with db.connect(conf.db_path) as conn:
         _, report = sheets.reconcile(conn, conf, [], limit=0)
     assert report.withheld == 0
+
+
+class PullBook:
+    def __init__(self, values):
+        self.sheet = FakeSheet()
+        self.sheet.get_all_values = lambda: values
+
+    def worksheet(self, title):
+        return self.sheet
+
+
+def test_a_pull_never_overrides_a_verdict_the_database_already_made(tmp_path, monkeypatch):
+    """`ce serve` pulls every few minutes. Copying 'eligible' back from the sheet
+    re-promoted every role rejected since the last sync, and refreshing
+    last_seen made closed roles look live."""
+    conf, ids = seed(tmp_path, count=1)
+    with db.connect(conf.db_path) as conn:
+        grid, _ = sheets.reconcile(conn, conf, [])
+        conn.execute("UPDATE jobs SET last_seen = '2026-01-01T00:00:00'")
+        db.save_eligibility(
+            conn, ids[0], Eligibility(verdict=Verdict.REJECTED, region=Region.US)
+        )
+    monkeypatch.setattr(sheets, "open_sheet", lambda _: PullBook(grid))
+    sheets.pull(conf)
+    with db.connect(conf.db_path) as conn:
+        row = conn.execute(
+            "SELECT e.verdict, j.last_seen FROM jobs j JOIN eligibility e USING (job_id)"
+        ).fetchone()
+    assert row["verdict"] == "rejected"
+    assert row["last_seen"] == "2026-01-01T00:00:00"

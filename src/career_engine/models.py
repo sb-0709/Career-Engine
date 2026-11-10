@@ -156,6 +156,10 @@ class RejectionReason(str, Enum):
     DEGREE = "degree_mismatch"
     CONTRACT = "contract_role"
     STALE = "posting_too_old"
+    INTERNSHIP = "internship"
+    RESEARCH = "research_role"
+    # No longer listed on the board it came from.
+    CLOSED = "closed"
 
 
 class Eligibility(BaseModel):

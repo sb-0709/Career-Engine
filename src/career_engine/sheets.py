@@ -119,8 +119,7 @@ def _sheet_upsert_job(conn: sqlite3.Connection, posting: JobPosting) -> None:
              source_job_id=excluded.source_job_id,
              posted_at=excluded.posted_at,
              department=excluded.department,
-             fuzzy_key=excluded.fuzzy_key,
-             last_seen=excluded.last_seen
+             fuzzy_key=excluded.fuzzy_key
        """,
         (
             posting.job_id,
@@ -408,39 +407,44 @@ def pull(settings: Settings) -> SyncReport:
             if posting.job_id != job_id:
                 continue
 
+            # A row this database has already judged keeps its own verdict:
+            # the sheet is a view of an earlier gate, and copying "eligible"
+            # back from it would undo every rejection made since - a closed
+            # role or an internship would be republished on the next sync.
+            judged = conn.execute(
+                "SELECT 1 FROM eligibility WHERE job_id = ?", (job_id,)
+            ).fetchone()
             _sheet_upsert_job(conn, posting)
 
-            score_text = _sheet_row(values, header, index, "score")
-            coverage_text = _sheet_row(values, header, index, "coverage")
-            missing_required = _split_csv(_sheet_row(values, header, index, "missing required"))
-            add_to_resume = _split_csv(_sheet_row(values, header, index, "add to resume"))
-            variant = _sheet_row(values, header, index, "use resume")
-            total = int(float(score_text)) if score_text else 0
-            coverage = _parse_percent(coverage_text)
-            signal = len(missing_required) + len(add_to_resume)
-            db.save_eligibility(
-                conn,
-                job_id,
-                Eligibility(
-                    verdict=Verdict.ELIGIBLE,
-                    tracks=_parse_tracks(_sheet_row(values, header, index, "tracks")),
-                    region=_parse_region(_sheet_row(values, header, index, "region")),
-                ),
-            )
-            db.save_score(
-                conn,
-                Score(
-                    job_id=job_id,
-                    total=total,
-                    variant=variant,
-                    coverage=coverage,
-                    signal=signal,
-                    matched=[],
-                    missing=missing_required,
-                    missing_preferred=add_to_resume,
-                    components={},
-                ),
-            )
+            if not judged:
+                score_text = _sheet_row(values, header, index, "score")
+                missing_required = _split_csv(
+                    _sheet_row(values, header, index, "missing required")
+                )
+                add_to_resume = _split_csv(_sheet_row(values, header, index, "add to resume"))
+                db.save_eligibility(
+                    conn,
+                    job_id,
+                    Eligibility(
+                        verdict=Verdict.ELIGIBLE,
+                        tracks=_parse_tracks(_sheet_row(values, header, index, "tracks")),
+                        region=_parse_region(_sheet_row(values, header, index, "region")),
+                    ),
+                )
+                db.save_score(
+                    conn,
+                    Score(
+                        job_id=job_id,
+                        total=int(float(score_text)) if score_text else 0,
+                        variant=_sheet_row(values, header, index, "use resume"),
+                        coverage=_parse_percent(_sheet_row(values, header, index, "coverage")),
+                        signal=len(missing_required) + len(add_to_resume),
+                        matched=[],
+                        missing=missing_required,
+                        missing_preferred=add_to_resume,
+                        components={},
+                    ),
+                )
 
             edited = Application(
                 job_id=job_id,

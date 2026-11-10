@@ -173,7 +173,7 @@ def test_parse_tenant_rejects_malformed_slug(slug):
     "text,expected_days",
     [
         ("Posted 24 Days Ago", 24),
-        ("Posted 30+ Days Ago", 30),
+        ("Posted 30+ Days Ago", 31),  # capped label: strictly older
         ("Posted Today", 0),
         ("Posted Yesterday", 1),
         ("Posted 2 Months Ago", 60),

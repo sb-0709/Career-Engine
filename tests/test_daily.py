@@ -382,3 +382,87 @@ def test_the_environment_wins_over_the_config_file(tmp_path, monkeypatch):
     monkeypatch.setenv("CE_SPREADSHEET", "from-the-environment")
     loaded = Settings.load(config, tmp_path / "none.yaml")
     assert loaded.sheets.spreadsheet == "from-the-environment"
+
+
+# ------------------------------------------------------------- closed postings
+
+
+def verdict_of(settings: Settings, job_id: str) -> tuple[str, list[str]]:
+    import json
+
+    with db.connect(settings.db_path) as conn:
+        row = conn.execute(
+            "SELECT verdict, reasons FROM eligibility WHERE job_id = ?", (job_id,)
+        ).fetchone()
+    return row["verdict"], json.loads(row["reasons"])
+
+
+def two_postings(settings: Settings, gone_seen: str, live_seen: str):
+    from career_engine import pipeline
+
+    gone = make_job("Acme", "Software Engineer, New Grad")
+    live = make_job("Acme", "Backend Engineer, New Grad").model_copy(
+        update={"apply_url": "https://boards.example.com/Acme/2"}
+    )
+    store_job(settings, gone, seen=gone_seen)
+    store_job(settings, live, seen=live_seen)
+    pipeline.reevaluate(settings)
+    return gone, live
+
+
+def test_a_posting_missing_from_a_board_that_was_read_is_closed(settings):
+    gone, live = two_postings(settings, "2026-11-01T10:00:00", "2026-11-10T10:00:00")
+    assert verdict_of(settings, gone.job_id) == ("rejected", ["closed"])
+    assert verdict_of(settings, live.job_id)[0] == "eligible"
+
+
+def test_a_board_that_failed_closes_nothing(settings):
+    """Every posting on it is equally stale, which says the board, not the
+    postings, went away."""
+    other = make_job("Other")
+    store_job(settings, other, seen="2026-11-10T10:00:00")
+    gone, live = two_postings(settings, "2026-11-07T10:00:00", "2026-11-07T10:00:00")
+    assert verdict_of(settings, gone.job_id)[0] == "eligible"
+    assert verdict_of(settings, live.job_id)[0] == "eligible"
+
+
+def test_a_board_unreadable_for_weeks_vouches_for_nothing(settings):
+    other = make_job("Other")
+    store_job(settings, other, seen="2026-11-10T10:00:00")
+    gone, live = two_postings(settings, "2026-10-01T10:00:00", "2026-10-01T10:00:00")
+    assert verdict_of(settings, gone.job_id)[1] == ["closed"]
+    assert verdict_of(settings, live.job_id)[1] == ["closed"]
+
+
+def test_a_closed_posting_that_reappears_is_judged_again(settings):
+    from career_engine import pipeline
+
+    gone, _ = two_postings(settings, "2026-11-01T10:00:00", "2026-11-10T10:00:00")
+    daily.prune(settings)
+    assert description_of(settings, gone.job_id) == ""
+    with db.connect(settings.db_path) as conn:
+        db.upsert_jobs(conn, [gone])
+    assert description_of(settings, gone.job_id) == gone.description
+    pipeline.reevaluate(settings)
+    assert verdict_of(settings, gone.job_id)[0] == "eligible"
+
+
+def test_an_enriched_list_row_gets_its_sponsorship_line_back(settings):
+    """Enrichment used to overwrite the list's own facts with the ad text."""
+    listed = JobPosting(
+        company="Acme",
+        title="Software Engineer, New Grad",
+        location="New York, NY",
+        description="This position is not eligible for visa sponsorship.",
+        apply_url="https://boards.example.com/listed",
+        source=Source.GITHUB_LIST,
+    )
+    with db.connect(settings.db_path) as conn:
+        db.upsert_jobs(conn, [listed])
+        conn.execute(
+            "UPDATE jobs SET description = 'The real ad.', enriched_at = '2026-11-01'"
+        )
+        db.upsert_jobs(conn, [listed])
+        db.upsert_jobs(conn, [listed])  # and only once
+    text = description_of(settings, listed.job_id)
+    assert text == "The real ad.\n\nThis position is not eligible for visa sponsorship."

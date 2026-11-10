@@ -46,6 +46,12 @@ class Profile(BaseModel):
     # instrument. Set this only if you would rather not see them at all; a req
     # whose title names a future year is exempt either way.
     reject_after_days: int = 0
+    # Internships, co-ops and apprenticeships. Off means rejected outright,
+    # whatever track the title also matches.
+    allow_internships: bool = True
+    # Research roles: research engineer/scientist, quant researcher, residencies
+    # and fellowships.
+    allow_research: bool = True
     # Resume variants, keyed by the name used in `ce list --variant`. Each is
     # scored against every posting and the better-covering one is recommended.
     resumes: dict[str, Path] = Field(default_factory=dict)

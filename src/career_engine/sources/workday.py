@@ -60,7 +60,9 @@ CANDIDATE_TITLE = re.compile(
 )
 
 # "Posted 24 Days Ago", "Posted Yesterday", "Posted Today"
-_RELATIVE = re.compile(r"posted\s+(?:(\d+)\+?\s+(day|month|year)s?\s+ago|(today|yesterday))", re.I)
+_RELATIVE = re.compile(
+    r"posted\s+(?:(\d+)(\+)?\s+(day|month|year)s?\s+ago|(today|yesterday))", re.I
+)
 
 
 async def _request(client: httpx.AsyncClient, method: str, url: str, **kwargs) -> httpx.Response:
@@ -103,10 +105,15 @@ def parse_posted_on(text: str, today: date | None = None) -> date | None:
     if not match:
         return None
     today = today or date.today()
-    if match.group(3):
-        return today if match.group(3).lower() == "today" else today - timedelta(days=1)
-    amount, unit = int(match.group(1)), match.group(2).lower()
+    if match.group(4):
+        return today if match.group(4).lower() == "today" else today - timedelta(days=1)
+    amount, unit = int(match.group(1)), match.group(3).lower()
     days = {"day": 1, "month": 30, "year": 365}[unit] * amount
+    # Workday caps the label at "30+ Days Ago" however old the req is. Read as
+    # exactly 30, every old req would sit on the edge of a 30-day cutoff and
+    # never fall past it, so "+" is taken to mean strictly older.
+    if match.group(2):
+        days += 1
     return today - timedelta(days=days)
 
 

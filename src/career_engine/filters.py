@@ -36,6 +36,9 @@ INTERN_TITLE = re.compile(
     r"\b(intern|internship|co-?op|apprentice|placement|summer\s+analyst)\b", re.I
 )
 
+# Research roles, by title. "Machine Learning Engineer, Research" counts too.
+RESEARCH_TITLE = re.compile(r"\b(research\w*|postdoc\w*|residency|fellowship)\b", re.I)
+
 NEW_GRAD_TITLE = re.compile(
     r"\b(new\s*grad(uate)?|university\s+grad(uate)?|campus|early\s+career|entry[- ]level|"
     r"graduate\s+(program|scheme|engineer)|associate\s+software|20\d\d\s+grad)\b",
@@ -51,6 +54,7 @@ NON_ENGINEERING = re.compile(
     r"technical\s+program\s+manager|tpm\b|product\s+marketing|"
     r"sales|account\s+(executive|manager)|business\s+development|partnerships|"
     r"customer\s+success|solutions?\s+(consultant|architect|specialist)|"
+    r"specialist|consultant|adoption|evangelist|advocate|"
     r"marketing|content\s+(writer|strategist)|copywriter|communications|"
     r"designer|design\s+(lead|manager)|ux\s+research\w*|"
     r"legal|counsel|paralegal|compliance\s+officer|finance|accountant|controller|"
@@ -409,12 +413,28 @@ def required_years(text: str) -> tuple[int | None, str]:
     return best, evidence
 
 
-def evaluate(posting: JobPosting, profile: Profile) -> Eligibility:
-    """Apply every rule and return a verdict with its full audit trail."""
+def evaluate(
+    posting: JobPosting,
+    profile: Profile,
+    *,
+    first_seen: date | None = None,
+    closed: str = "",
+) -> Eligibility:
+    """Apply every rule and return a verdict with its full audit trail.
+
+    `first_seen` stands in for the posting date when the source gave none, so an
+    undated posting cannot dodge the age cutoff forever. `closed` is evidence
+    that the posting has left its board; the caller decides that, because it
+    needs the run history rather than the posting.
+    """
     reasons: list[RejectionReason] = []
     evidence: dict[str, str] = {}
     text = posting.description or ""
     title = posting.title
+
+    if closed:
+        reasons.append(RejectionReason.CLOSED)
+        evidence["closed"] = closed
 
     tracks = detect_tracks(posting)
     wanted = set(profile.tracks)
@@ -424,6 +444,21 @@ def evaluate(posting: JobPosting, profile: Profile) -> Eligibility:
 
     is_intern = Track.INTERN in tracks
     is_new_grad = bool(NEW_GRAD_TITLE.search(title))
+
+    # Removing `intern` from the tracks is not enough on its own: "Software
+    # Engineer Intern" also matches `swe`, so it would still pass the track rule.
+    # A title offering both ("Intern / New Grad") is a new-grad role too.
+    if not profile.allow_internships and not is_new_grad:
+        hit = INTERN_TITLE.search(title)
+        if hit:
+            reasons.append(RejectionReason.INTERNSHIP)
+            evidence["internship"] = hit.group(0)
+
+    if not profile.allow_research:
+        hit = RESEARCH_TITLE.search(title)
+        if hit:
+            reasons.append(RejectionReason.RESEARCH)
+            evidence["research"] = hit.group(0)
 
     # Seniority: a new-grad or intern title overrides an incidental keyword.
     if not is_intern and not is_new_grad:
@@ -490,17 +525,17 @@ def evaluate(posting: JobPosting, profile: Profile) -> Eligibility:
             evidence["graduation"] = re.sub(r"\s+", " ", match.group(0)).strip()
             break
 
-    # Age, only if you asked for it. A req naming a year at or after your
-    # graduation is exempt however old its posting date: Virtu's 2027
-    # internship was first published in 2021 and is exactly what you want.
-    if profile.reject_after_days and posting.posted_at:
-        age = (date.today() - posting.posted_at).days
-        future_year = any(
-            int(match) >= profile.graduation.year for match in re.findall(r"\b(20[2-9]\d)\b", title)
-        )
-        if age > profile.reject_after_days and not future_year:
+    # Age, only if you asked for it. No exemptions: an evergreen req first
+    # posted months ago is rejected too, which is the point of setting this.
+    # With no posting date, the day this engine first saw it is a lower bound
+    # on its age - without that, an undated posting would never age out.
+    posted = posting.posted_at or first_seen
+    if profile.reject_after_days and posted:
+        age = (date.today() - posted).days
+        if age > profile.reject_after_days:
             reasons.append(RejectionReason.STALE)
-            evidence["age"] = f"first posted {posting.posted_at} ({age} days ago)"
+            label = "first posted" if posting.posted_at else "first seen"
+            evidence["age"] = f"{label} {posted} ({age} days ago)"
 
     # Location becomes a ranking, not a rejection - except for regions the
     # profile has switched off entirely.

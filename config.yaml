@@ -55,10 +55,20 @@ profile:
     - ai       # AI engineer / GenAI / LLM
     - ml       # ML engineer / applied scientist / CV / NLP
     - data     # data science / data engineering
-    - quant    # quant developer / researcher
-    - intern   # Fall 2026 co-op and internships
+    - quant    # quant developer
 
-  # reject_after_days: 90
+  # Internships, co-ops and apprenticeships are rejected outright. Dropping the
+  # `intern` track alone would not do it: "Software Engineer Intern" also
+  # matches `swe`. A title that also says new grad is kept.
+  allow_internships: false
+  # Research roles (research engineer/scientist, quant researcher, residencies,
+  # fellowships) are rejected by title.
+  allow_research: false
+
+  # Postings first published more than this many days ago are rejected, with
+  # no exemptions. Undated postings are aged from the day the engine first saw
+  # them. Roles that have left their board are rejected separately as `closed`.
+  reject_after_days: 30
 
 
 # Google Sheets tracker. `ce sync` reads the columns you own (status, dates,

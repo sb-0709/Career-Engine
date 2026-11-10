@@ -508,10 +508,97 @@ def test_a_recent_posting_survives_the_age_cutoff():
     assert evaluate(_aged(30), profile).verdict is Verdict.ELIGIBLE
 
 
-def test_a_future_year_in_the_title_is_exempt_from_the_age_cutoff():
-    """Virtu's 2027 internship was first published in 2021 and is still open."""
+def test_a_future_year_in_the_title_does_not_dodge_the_age_cutoff():
+    """An age cutoff with exemptions let years-old evergreen reqs through."""
     profile = Profile(
-        regions=["us"], resumes={}, reject_after_days=365, graduation=date(2026, 12, 31)
+        regions=["us"], resumes={}, reject_after_days=30, graduation=date(2026, 12, 31)
     )
-    posting = _aged(1800, title="2027 Internship - Software Engineer")
-    assert RejectionReason.STALE not in evaluate(posting, profile).reasons
+    posting = _aged(400, title="Software Engineer, New Grad 2027")
+    assert RejectionReason.STALE in evaluate(posting, profile).reasons
+
+
+def test_an_undated_posting_is_aged_from_when_it_was_first_seen():
+    profile = Profile(regions=["us"], resumes={}, reject_after_days=30)
+    posting = _aged(0).model_copy(update={"posted_at": None})
+    old = evaluate(posting, profile, first_seen=date.today() - timedelta(days=45))
+    assert RejectionReason.STALE in old.reasons
+    assert "first seen" in old.evidence["age"]
+    fresh = evaluate(posting, profile, first_seen=date.today() - timedelta(days=5))
+    assert RejectionReason.STALE not in fresh.reasons
+
+
+def test_closed_evidence_rejects_the_posting(profile):
+    result = evaluate(job("Software Engineer, New Grad"), profile, closed="gone since 2026-11-01")
+    assert result.verdict is Verdict.REJECTED
+    assert result.reasons == [RejectionReason.CLOSED]
+
+
+# ------------------------------------------------------- internships and research
+
+
+@pytest.fixture
+def full_time_only() -> Profile:
+    return Profile(
+        graduation=date(2026, 12, 31), allow_internships=False, allow_research=False
+    )
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Software Engineer Intern",
+        "Machine Learning Internship - Summer 2026",
+        "Data Science Co-op",
+        "Software Engineering Apprentice",
+    ],
+)
+def test_internships_are_rejected_when_switched_off(full_time_only, title):
+    """Every one of these also matches a non-intern track, so the track rule
+    alone would have let them through."""
+    result = evaluate(job(title), full_time_only)
+    assert RejectionReason.INTERNSHIP in result.reasons
+
+
+def test_an_intern_or_new_grad_title_is_kept(full_time_only):
+    result = evaluate(job("Software Engineer - Intern / New Grad"), full_time_only)
+    assert RejectionReason.INTERNSHIP not in result.reasons
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Research Engineer, Pretraining",
+        "Research Scientist, NLP",
+        "Quantitative Researcher",
+        "Machine Learning Engineer, Research",
+        "AI Residency Program",
+    ],
+)
+def test_research_roles_are_rejected_when_switched_off(full_time_only, title):
+    assert RejectionReason.RESEARCH in evaluate(job(title), full_time_only).reasons
+
+
+@pytest.mark.parametrize(
+    "title", ["Applied Scientist", "Machine Learning Engineer", "Data Scientist, New Grad"]
+)
+def test_applied_roles_are_not_research(full_time_only, title):
+    assert RejectionReason.RESEARCH not in evaluate(job(title), full_time_only).reasons
+
+
+def test_internships_and_research_are_allowed_by_default(profile):
+    assert evaluate(job("Research Engineer Intern, Fall 2026"), profile).eligible
+
+
+@pytest.mark.parametrize(
+    "title,engineering",
+    [
+        ("Adoption Specialist - Infrastructure & Agentic", False),
+        ("Generative AI Consultant", False),
+        ("Consultant Data Engineer", True),
+        ("Specialist - Data Engineer - Python", True),
+    ],
+)
+def test_specialists_and_consultants_need_an_engineering_noun(title, engineering):
+    from career_engine.filters import is_engineering_role
+
+    assert is_engineering_role(title) is engineering

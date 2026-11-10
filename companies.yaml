@@ -77,37 +77,25 @@ companies:
   # description - see sources/github_list.py. The slug is the repo path.
   # ==========================================================================
   - {name: Simplify New Grad,    source: github_list, slug: "SimplifyJobs/New-Grad-Positions",   priority: 1}
-  - {name: Simplify Internships, source: github_list, slug: "SimplifyJobs/Summer2026-Internships", priority: 1,
-     notes: "Despite the name this holds 560+ Fall 2026 co-op reqs"}
   - {name: cvrve New Grad,       source: github_list, slug: "vanshb03/New-Grad-2026",            priority: 2}
-  - {name: cvrve Internships,    source: github_list, slug: "vanshb03/Summer2026-Internships",   priority: 2}
 
   # SpeedyApply publishes markdown tables rather than JSON, so it needs its own
   # adapter - and it is worth one, because it is the only source here that
   # reaches Google, Meta and Apple, whose own APIs are closed. Links go to the
   # employer's real career page, not to an aggregator. Four cohort files per
   # repo; each is a separate target.
-  - {name: SpeedyApply SWE Intern US,   source: speedyapply, priority: 1,
-     slug: "speedyapply/2027-SWE-College-Jobs@README.md"}
   - {name: SpeedyApply SWE Grad US,     source: speedyapply, priority: 1,
      slug: "speedyapply/2027-SWE-College-Jobs@NEW_GRAD_USA.md"}
-  - {name: SpeedyApply SWE Intern Intl, source: speedyapply, priority: 2,
-     slug: "speedyapply/2027-SWE-College-Jobs@INTERN_INTL.md"}
   - {name: SpeedyApply SWE Grad Intl,   source: speedyapply, priority: 2,
      slug: "speedyapply/2027-SWE-College-Jobs@NEW_GRAD_INTL.md"}
-  - {name: SpeedyApply AI Intern US,    source: speedyapply, priority: 1,
-     slug: "speedyapply/2027-AI-College-Jobs@README.md"}
   - {name: SpeedyApply AI Grad US,      source: speedyapply, priority: 1,
      slug: "speedyapply/2027-AI-College-Jobs@NEW_GRAD_USA.md"}
-  - {name: SpeedyApply AI Intern Intl,  source: speedyapply, priority: 2,
-     slug: "speedyapply/2027-AI-College-Jobs@INTERN_INTL.md"}
   - {name: SpeedyApply AI Grad Intl,    source: speedyapply, priority: 2,
      slug: "speedyapply/2027-AI-College-Jobs@NEW_GRAD_INTL.md"}
 
   # The 2027 cohort of the JSON lists. Same adapter, different file - these are
   # separate repos rather than an updated one, so the 2026 entries above stay.
   - {name: cvrve New Grad 2027,  source: github_list, slug: "vanshb03/New-Grad-2027",            priority: 1}
-  - {name: cvrve Internships 2027, source: github_list, slug: "vanshb03/Summer2027-Internships", priority: 1}
 
   # ==========================================================================
   # Workday tenants
@@ -161,7 +149,6 @@ companies:
   - {name: Amazon,               source: amazon,  slug: "software development engineer",          priority: 1}
   - {name: Amazon,               source: amazon,  slug: "applied scientist machine learning",     priority: 1}
   - {name: Amazon,               source: amazon,  slug: "data scientist",                         priority: 2}
-  - {name: Amazon,               source: amazon,  slug: "software development engineer intern",   priority: 1}
 
   # ==========================================================================
   # International tier

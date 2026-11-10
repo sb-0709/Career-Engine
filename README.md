@@ -150,6 +150,9 @@ company+title+location key collapses roles cross-posted to two boards.
 | location | regions switched off in your profile (see below) |
 | track | titles outside your six role families |
 | age | postings older than `reject_after_days`, **off by default** (see below) |
+| closed | postings no longer listed on a board that was read successfully in the last 2 days, or not confirmed by anything for 14 |
+| internship | intern / co-op / apprentice titles, when `allow_internships: false` (a title that also says new grad is kept) |
+| research | research / researcher / residency / fellowship titles, when `allow_research: false` |
 
 **The internship term rule is a date comparison, not a keyword match.** An
 internship is a student position, so the question is only ever "does this term
@@ -175,8 +178,8 @@ They are open, and the 2027 one is exactly what you want - so a naive cutoff
 deletes live roles rather than stale ones. Age is already a *ranking* penalty
 through `stale_after_days`, which is the safer instrument. If you would still
 rather not see them, set `reject_after_days`; on the current data a 365-day
-cutoff removes 184 of 1,676 roles, 180 days removes 424. A title naming a year
-at or after your graduation is exempt regardless.
+cutoff removes 184 of 1,676 roles, 180 days removes 424. There are no
+exemptions, and an undated posting is aged from the day it was first seen.
 
 Rejections are **stored, not discarded**, together with the exact sentence that
 triggered them. Over-filtering is the failure mode you cannot see, so

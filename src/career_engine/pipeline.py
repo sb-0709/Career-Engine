@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from . import db
 from .config import Settings
@@ -28,6 +28,48 @@ class RunReport:
     scored: int = 0
 
 
+# A posting is closed once it has been missing from a board that *was* fetched
+# for this long. Measured against the board's own latest sighting rather than
+# the clock, so a board that is down for a week closes nothing.
+CLOSED_AFTER_DAYS = 2
+# ...unless nothing has confirmed it at all for this long - a board that has
+# 404'd for weeks, or one removed from companies.yaml, cannot vouch for anything.
+UNCONFIRMED_AFTER_DAYS = 14
+
+
+def _board_key(source: str, company: str) -> str:
+    # Aggregator lists cover thousands of employers in one fetch, so the whole
+    # list is the unit that succeeds or fails, not the employer.
+    return source if source in db.LIST_SOURCES else f"{source}|{company}"
+
+
+def _closed_evidence(conn) -> dict[str, str]:
+    """job_id -> why it is considered closed, for every posting that is."""
+    board_latest: dict[str, str] = {}
+    for row in conn.execute(
+        "SELECT source, company, MAX(last_seen) AS latest FROM jobs GROUP BY source, company"
+    ):
+        key = _board_key(row["source"], row["company"])
+        board_latest[key] = max(board_latest.get(key, ""), row["latest"])
+    if not board_latest:
+        return {}
+    newest = datetime.fromisoformat(max(board_latest.values()))
+
+    closed: dict[str, str] = {}
+    for row in conn.execute("SELECT job_id, source, company, last_seen FROM jobs"):
+        seen = datetime.fromisoformat(row["last_seen"])
+        board = datetime.fromisoformat(board_latest[_board_key(row["source"], row["company"])])
+        if board - seen > timedelta(days=CLOSED_AFTER_DAYS):
+            closed[row["job_id"]] = (
+                f"last listed {seen:%Y-%m-%d}; its board was still read on {board:%Y-%m-%d}"
+            )
+        elif newest - seen > timedelta(days=UNCONFIRMED_AFTER_DAYS):
+            closed[row["job_id"]] = (
+                f"last listed {seen:%Y-%m-%d}; its board has not been readable since"
+            )
+    return closed
+
+
 def _evaluate_all(
     conn,
     settings: Settings,
@@ -41,6 +83,7 @@ def _evaluate_all(
     change far more often than the postings do, and a full pass over a few
     thousand rows is milliseconds.
     """
+    closed = _closed_evidence(conn)
     for row in conn.execute("SELECT * FROM jobs"):
         if row["pruned"]:
             # Its description was discarded to reclaim space, so re-gating it
@@ -49,7 +92,12 @@ def _evaluate_all(
             report.rejected += 1
             continue
         posting = db.row_to_posting(row)
-        result = evaluate(posting, settings.profile)
+        result = evaluate(
+            posting,
+            settings.profile,
+            first_seen=date.fromisoformat(row["first_seen"][:10]),
+            closed=closed.get(row["job_id"], ""),
+        )
         db.save_eligibility(conn, row["job_id"], result)
         if not result.eligible:
             # A posting that has become ineligible must not keep a stale score.

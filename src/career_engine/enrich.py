@@ -185,8 +185,13 @@ def enrich(settings: Settings, limit: int | None = None) -> tuple[int, int]:
     now = datetime.utcnow().isoformat(timespec="seconds")
     with db.connect(settings.db_path) as conn:
         for job_id, text in found.items():
+            # Appended, not replaced: a list row's own text carries structured
+            # facts the real ad may not state (sponsorship, degrees accepted).
             conn.execute(
-                "UPDATE jobs SET description = ?, enriched_at = ? WHERE job_id = ?",
-                (text, now, job_id),
+                """UPDATE jobs SET enriched_at = ?,
+                       description = ? || CASE WHEN COALESCE(description, '') = ''
+                                           THEN '' ELSE char(10) || char(10) || description END
+                   WHERE job_id = ?""",
+                (now, text, job_id),
             )
     return len(candidates), len(found)

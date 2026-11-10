@@ -114,6 +114,15 @@ def init(path: Path) -> None:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {spec}")
 
 
+# Aggregator sources whose "description" is synthesised from structured fields.
+LIST_SOURCES = {"github_list", "speedyapply"}
+
+
+def _only_closed(conn: sqlite3.Connection, job_id: str) -> bool:
+    row = conn.execute("SELECT reasons FROM eligibility WHERE job_id = ?", (job_id,)).fetchone()
+    return bool(row) and json.loads(row["reasons"]) == ["closed"]
+
+
 def upsert_jobs(conn: sqlite3.Connection, postings: Iterable[JobPosting]) -> tuple[int, int]:
     """Insert new postings, refresh `last_seen` for ones already known.
 
@@ -130,18 +139,44 @@ def upsert_jobs(conn: sqlite3.Connection, postings: Iterable[JobPosting]) -> tup
     for posting in postings:
         seen += 1
         existing = conn.execute(
-            "SELECT job_id, description, pruned FROM jobs WHERE job_id = ?", (posting.job_id,)
+            "SELECT job_id, description, pruned, enriched_at FROM jobs WHERE job_id = ?",
+            (posting.job_id,),
         ).fetchone()
         if existing:
             conn.execute("UPDATE jobs SET last_seen = ? WHERE job_id = ?", (now, posting.job_id))
+            pruned = existing["pruned"]
+            if pruned and posting.description and _only_closed(conn, posting.job_id):
+                # Rejected only because it had left its board, and now it is
+                # back. Its text was pruned while it was gone, so restore it
+                # and let the gate judge it again rather than keep it closed.
+                conn.execute(
+                    "UPDATE jobs SET description = ?, pruned = 0 WHERE job_id = ?",
+                    (posting.description, posting.job_id),
+                )
+                continue
             # A row whose description was pruned keeps it pruned - otherwise
             # every ingest would undo the pruning for the thousands of rejected
             # roles that are still open. `ce prune --reset` clears the flag,
             # and then this restores the text on the next ingest.
-            if posting.description and not existing["description"] and not existing["pruned"]:
+            if posting.description and not existing["description"] and not pruned:
                 conn.execute(
                     "UPDATE jobs SET description = ? WHERE job_id = ?",
                     (posting.description, posting.job_id),
+                )
+            elif (
+                posting.source.value in LIST_SOURCES
+                and existing["enriched_at"]
+                and posting.description
+                and existing["description"]
+                and not pruned
+                and posting.description not in existing["description"]
+            ):
+                # Enrichment replaces a list row's text with the real ad, and
+                # the list's own structured facts ("not eligible for visa
+                # sponsorship", "Requires a PhD") went with it. Re-attach them.
+                conn.execute(
+                    "UPDATE jobs SET description = ? WHERE job_id = ?",
+                    (f"{existing['description']}\n\n{posting.description}", posting.job_id),
                 )
             continue
         twin = known_fuzzy.get(posting.fuzzy_key)
